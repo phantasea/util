@@ -4,11 +4,10 @@
 # https://github.com/dylanaraps/fff
 
 FFFM_FAV0="/home/$USER"
-FFFM_FAV1="/opt"
+FFFM_FAV1="/opt/.porn/vids"
 FFFM_FAV2="/opt/.porn/eros"
 FFFM_FAV3="/opt/.porn/pics"
 FFFM_FAV4="/opt/.porn/auds"
-FFFM_FAV5="/opt/.porn/vids"
 
 get_os() {
     # Figure out the current operating system to set some specific variables.
@@ -643,7 +642,7 @@ open() {
         # Everything else goes through 'xdg-open'/'open'.
         case "$mime_type" in
             *html*)
-                webview -x "$1"
+                webopen -x "$1"
                 redraw
                 ;;
 
@@ -674,7 +673,7 @@ open() {
                 ;;
 
             image/*)
-                imgview "$1"
+                imgopen "$1"
                 redraw
                 ;;
 
@@ -935,15 +934,15 @@ key() {
 
         # Spawn a shell.
         ${FFFM_KEY_SHELL:=!})
-            reset_terminal
+            #reset_terminal
 
-            # Make fffm aware of how many times it is nested.
-            export FFFM_LEVEL
-            ((FFFM_LEVEL++))
+            ## Make fffm aware of how many times it is nested.
+            #export FFFM_LEVEL
+            #((FFFM_LEVEL++))
 
-            cd "$PWD" && "$SHELL"
-            setup_terminal
-            redraw full
+            #cd "$PWD" && "$SHELL"
+            #setup_terminal
+            #redraw full
         ;;
 
         # Mark files for operation.
@@ -952,7 +951,7 @@ key() {
         ${FFFM_KEY_TRASH:=d}|\
         ${FFFM_KEY_LINK:=s}|\
         ${FFFM_KEY_BULK_RENAME:=b})
-            mark "$scroll" "$1"
+            #mark "$scroll" "$1"
         ;;
 
         # Mark all files for operation.
@@ -961,30 +960,30 @@ key() {
         ${FFFM_KEY_TRASH_ALL:=D}|\
         ${FFFM_KEY_LINK_ALL:=S}|\
         ${FFFM_KEY_BULK_RENAME_ALL:=B})
-            mark all "$1"
+            #mark all "$1"
         ;;
 
         # Do the file operation.
         ${FFFM_KEY_PASTE:=p})
-            [[ ${marked_files[*]} ]] && {
-                [[ ! -w $PWD ]] && {
-                    cmd_line "warn: no write access to dir."
-                    return
-                }
+            #[[ ${marked_files[*]} ]] && {
+            #    [[ ! -w $PWD ]] && {
+            #        cmd_line "warn: no write access to dir."
+            #        return
+            #    }
 
-                # Clear the screen to make room for a prompt if needed.
-                clear_screen
-                reset_terminal
+            #    # Clear the screen to make room for a prompt if needed.
+            #    clear_screen
+            #    reset_terminal
 
-                stty echo
-                printf '\e[1mfffm\e[m: %s\n' "Running ${file_program[0]}"
-                "${file_program[@]}" "${marked_files[@]}" .
-                stty -echo
+            #    stty echo
+            #    printf '\e[1mfffm\e[m: %s\n' "Running ${file_program[0]}"
+            #    "${file_program[@]}" "${marked_files[@]}" .
+            #    stty -echo
 
-                marked_files=()
-                setup_terminal
-                redraw full
-            }
+            #    marked_files=()
+            #    setup_terminal
+            #    redraw full
+            #}
         ;;
 
         # Clear all marked files.
@@ -997,60 +996,60 @@ key() {
 
         # Rename list item.
         ${FFFM_KEY_RENAME:=R})
-            [[ ! -e ${list[scroll]} ]] &&
-                return
+            #[[ ! -e ${list[scroll]} ]] &&
+            #    return
 
-            cmd_line "rename ${list[scroll]##*/}: "
+            #cmd_line "rename ${list[scroll]##*/}: "
 
-            [[ $cmd_reply ]] &&
-                if [[ -e $cmd_reply ]]; then
-                    cmd_line "warn: '$cmd_reply' already exists."
+            #[[ $cmd_reply ]] &&
+            #    if [[ -e $cmd_reply ]]; then
+            #        cmd_line "warn: '$cmd_reply' already exists."
 
-                elif [[ -w ${list[scroll]} ]]; then
-                    mv "${list[scroll]}" "${PWD}/${cmd_reply}"
-                    redraw full
+            #    elif [[ -w ${list[scroll]} ]]; then
+            #        mv "${list[scroll]}" "${PWD}/${cmd_reply}"
+            #        redraw full
 
-                else
-                    cmd_line "warn: no write access to file."
-                fi
+            #    else
+            #        cmd_line "warn: no write access to file."
+            #    fi
         ;;
 
         # Create a directory.
         ${FFFM_KEY_MKDIR:=I})
-            cmd_line "mkdir: " "dirs"
+            #cmd_line "mkdir: " "dirs"
 
-            [[ $cmd_reply ]] &&
-                if [[ -e $cmd_reply ]]; then
-                    cmd_line "warn: '$cmd_reply' already exists."
+            #[[ $cmd_reply ]] &&
+            #    if [[ -e $cmd_reply ]]; then
+            #        cmd_line "warn: '$cmd_reply' already exists."
 
-                elif [[ -w $PWD ]]; then
-                    mkdir -p "${PWD}/${cmd_reply}"
-                    redraw full
+            #    elif [[ -w $PWD ]]; then
+            #        mkdir -p "${PWD}/${cmd_reply}"
+            #        redraw full
 
-                else
-                    cmd_line "warn: no write access to dir."
-                fi
+            #    else
+            #        cmd_line "warn: no write access to dir."
+            #    fi
         ;;
 
         # Create a file.
         ${FFFM_KEY_MKFILE:=i})
-            cmd_line "mkfile: "
+            #cmd_line "mkfile: "
 
-            [[ $cmd_reply ]] &&
-                if [[ -e $cmd_reply ]]; then
-                    cmd_line "warn: '$cmd_reply' already exists."
+            #[[ $cmd_reply ]] &&
+            #    if [[ -e $cmd_reply ]]; then
+            #        cmd_line "warn: '$cmd_reply' already exists."
 
-                elif [[ -w $PWD ]]; then
-                    : > "$cmd_reply"
-                    redraw full
+            #    elif [[ -w $PWD ]]; then
+            #        : > "$cmd_reply"
+            #        redraw full
 
-                else
-                    cmd_line "warn: no write access to dir."
-                fi
+            #    else
+            #        cmd_line "warn: no write access to dir."
+            #    fi
         ;;
 
         # Show file attributes.
-        ${FFFM_KEY_ATTRIBUTES:=w})
+        ${FFFM_KEY_ATTRIBUTES:=$'\t'})
             [[ -e "${list[scroll]}" ]] && {
                 clear_screen
                 status_line "${list[scroll]}"
@@ -1062,15 +1061,15 @@ key() {
 
         # Toggle executable flag.
         ${FFFM_KEY_EXECUTABLE:=U})
-            [[ -f ${list[scroll]} && -w ${list[scroll]} ]] && {
-                if [[ -x ${list[scroll]} ]]; then
-                    chmod -x "${list[scroll]}"
-                    status_line "Unset executable."
-                else
-                    chmod +x "${list[scroll]}"
-                    status_line "Set executable."
-                fi
-            }
+            #[[ -f ${list[scroll]} && -w ${list[scroll]} ]] && {
+            #    if [[ -x ${list[scroll]} ]]; then
+            #        chmod -x "${list[scroll]}"
+            #        status_line "Unset executable."
+            #    else
+            #        chmod +x "${list[scroll]}"
+            #        status_line "Set executable."
+            #    fi
+            #}
         ;;
 
         # Show image in terminal.
@@ -1097,8 +1096,8 @@ key() {
 
         # Go to trash.
         ${FFFM_KEY_GO_TRASH:=t})
-            get_os
-            open "$HOME/.Trash"
+            #get_os
+            #open "$HOME/.Trash"
         ;;
 
         # Go to previous dir.
@@ -1109,6 +1108,17 @@ key() {
         # Refresh current dir.
         ${FFFM_KEY_REFRESH:=r})
             open "$PWD"
+        ;;
+
+        # Space: fave dirs toggle
+        ${FFFM_KEY_CYCLE:=$'\40'})
+            if [[ $PWD == "$FFFM_FAV1" ]]; then
+                open "$FFFM_FAV2"
+            elif [[ $PWD == "$FFFM_FAV2" ]]; then
+                open "$FFFM_FAV3"
+            else
+                open "$FFFM_FAV1"
+            fi
         ;;
 
         # Directory favourites.

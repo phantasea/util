@@ -67,7 +67,7 @@ case "$ext" in
         ;;
 
     bmp|jpg|jpeg|png|gif|xpm|ppm|webp)
-        imgview $OPTS "$file" && exit 0
+        imgopen $OPTS "$file" && exit 0
         ;;
 
     gif)
@@ -81,11 +81,11 @@ case "$ext" in
         ;;
 
     htm|html|xhtml)
-        webview $OPTS "$file" && exit 0
+        webopen $OPTS "$file" && exit 0
         ;;
 
     pdf|ps)
-        pdfview $OPTS "$file" && exit 0
+        pdfopen $OPTS "$file" && exit 0
         ;;
 
     epub)
