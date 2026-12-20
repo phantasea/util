@@ -7,7 +7,7 @@
 WID=5
 WIN="vidplay"
 
-[[ -z "$DISPLAY" ]] && CMD="mplayer" || CMD="mpv 2>/dev/null"
+[[ -z "$DISPLAY" ]] && CMD="mplayer" || CMD="mpv"
 
 while getopts "bBx" opt; do
     case $opt in
@@ -15,19 +15,19 @@ while getopts "bBx" opt; do
             if [[ $CMD =~ "mplayer" ]]; then
                 CMD+=" -nofs -xy 768"
             else
-                CMD+=" --no-fs 2>/dev/null"
+                CMD+=" --no-fs"
             fi
             ;;
         b)
             if [ -z "$DISPLAY" ]; then
-                CMD="mpv --vo=drm 2>/dev/null"
+                CMD="mpv --vo=drm"
             else
                 CMD="mplayer -vo x11"
             fi
             ;;
         x)
             if [ -z "$DISPLAY" ]; then
-                CMD="mpv --vo=drm 2>/dev/null"
+                CMD="mpv --vo=drm"
             fi
             ;;
         ?)
@@ -36,52 +36,53 @@ while getopts "bBx" opt; do
     esac
 done
 
-#echo $CMD
-
 shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
 
-if [ $# -gt 1 ] || [ $# -eq 0 ]; then
+if [ $# -eq 0 ]; then
     echo 'Usage1: vidmux [-bB] <file>'
     exit 1
 fi
 
-if [ ! -f "$1" ]; then
-    if [[ "$1" =~ "http" || "$1" =~ "m3u" ]]; then
-        $CMD "$1"
-        exit 0
+TARGETS=()
+for arg in "$@"; do
+    if [[ -f "$arg" || "$arg" =~ ^https?:// || "$arg" =~ \.m3u8?$  ]]; then
+        TARGETS+=("$arg")
+    else
+        echo "Usage2: vidmux [-bB] <file...> (invalid: $arg)"
+        exit 1
     fi
+done
 
-    echo 'Usage2: vidmux [-bB] <file>'
-    exit 1
+# Single small file in console -> switch to mpv --vo=drm
+if [[ ${#TARGETS[@]} -eq 1 && -f "${TARGETS[0]}" && -z "$DISPLAY"  ]]; then
+    size=$(stat -c %s -- "${TARGETS[0]}")
+    if [[ $size -lt 10000000  ]]; then
+        CMD="mpv --vo=drm"
+    fi
 fi
 
-size=$(stat -c %s -- "$1")
-if [[ $size -lt 10000000 ]] && [[ -z "$DISPLAY" ]]; then
-    CMD="mpv --vo=drm 2>/dev/null"
-fi
-
-dir=$(dirname -- "$1")
-cd -- "$dir"
-FILES=""
-if [[ $CMD =~ "mplayer" ]]; then
-    FILES="*.mp4"
+# Only auto-queue *.mp4 in directory when opening a single file with mplayer
+EXTRA_FILES=()
+if [[ ${#TARGETS[@]} -eq 1 && -f "${TARGETS[0]}" && $CMD =~ "mplayer"  ]]; then
+    dir=$(dirname -- "${TARGETS[0]}")
+    cd -- "$dir" || exit 1
+    shopt -s nullglob
+    EXTRA_FILES=(*.mp4)
+    shopt -u nullglob
 fi
 
 # cannot switch between mpv and other window
-tmux has-session -t $SID 2>/dev/null
-if [[ $? -ne 0 ]] || [[ $CMD =~ "mpv" ]] || [[ ! -z "$DISPLAY" ]]; then
-    $CMD "$1" $FILES 2>/dev/null &
+tmux has-session -t "$SID" 2>/dev/null
+if [[ $? -ne 0  ]] || [[ $CMD =~ "mpv"  ]] || [[ ! -z "$DISPLAY"  ]]; then
+    $CMD "${TARGETS[@]}" "${EXTRA_FILES[@]}" >/dev/null 2>&1 &
     exit 0
 fi
 
 # only mplayer in console goes here
-tmux select-window -t $SID:$WIN > /dev/null 2>&1
-if [ $? -ne 0 ]; then
-    tmux new-window -n $WIN -t $SID:$WID "setterm -cursor off; $CMD \"$1\" $FILES"
-    #CURR_SID="$(tmux display-message -p -F '#{session_name}')"
-    #if [[ $CURR_SID == "nova" && $DISPLAY == "" ]]; then
-    #    tmux detach-client
-    #fi
+tmux select-window -t "$SID:$WIN" > /dev/null 2>&1
+if [ $? -ne 0  ]; then
+    printf -v ESCAPED_ARGS '%q ' "${TARGETS[@]}" "${EXTRA_FILES[@]}"
+    tmux new-window -n "$WIN" -t "$SID:$WID" "setterm -cursor off; $CMD $ESCAPED_ARGS"
 fi
 
 exit 0
