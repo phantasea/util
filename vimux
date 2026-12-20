@@ -40,96 +40,102 @@ done
 
 shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
 
-#echo "$search" " | " "$1"
-
-if [ ! -f "$1" ] && [ ! -d "$1" ]; then
-    echo $1
-    echo 'is neither a file nor directory'
+if [ $# -eq 0  ]; then
+    echo 'Usage: vimux [-v]/[-d]/[-b]/[-c cmd]/[-s search] file/dir...'
     exit 1
 fi
+
+escape_vim_path() {
+    local f="$1"
+    f=${f//\\/\\\\}
+    f=${f// /\\ }
+    f=${f//(/\\(}
+    f=${f//)/\\)}
+    f=${f//\'/\\\'}
+    f=${f//\&/\\&}
+    f=${f//\#/\\#}
+    f=${f//\%/\\%}
+    printf '%s' "$f"
+}
 
 maxsize=3000000
-#size=$(wc -c < "$1")
-#size=$(stat --printf="%s" "$1")
-size=$(stat -c %s -- "$1")
-if [ $size -gt $maxsize ] && [ $ignore -eq 0 ]; then
-    echo "$0: file size $size is large than $maxsize!"
-    exit 1
-fi
+RAW_FILES=()
+ESCAPED_FILES=()
 
-file=$1
-file=${file// /\\\ }
-file=${file//(/\\\(}
-file=${file//)/\\\)}
-file=${file//\'/\\\'}
-file=${file//\&/\\\&}
+for arg in "$@"; do
+    if [ ! -f "$arg"  ] && [ ! -d "$arg"  ]; then
+        echo "$arg"
+        echo 'is neither a file nor directory'
+        exit 1
+    fi
 
-tmux has-session -t $SID 2>/dev/null
-if [ $? -ne 0 ]; then
-    $prog $file
+    if [ -f "$arg"  ]; then
+        size=$(stat -c %s -- "$arg")
+        if [ "$size" -gt "$maxsize"  ] && [ "$ignore" -eq 0  ]; then
+            echo "$0: file size $size is larger than $maxsize! ($arg)"
+            exit 1
+        fi
+    fi
+
+    RAW_FILES+=("$arg")
+    ESCAPED_FILES+=("$(escape_vim_path "$arg")")
+done
+
+# 1. No tmux session -> launch prog directly with all files
+tmux has-session -t "$SID" 2>/dev/null
+if [ $? -ne 0  ]; then
+    "$prog" "${RAW_FILES[@]}"
     exit 0
 fi
 
-cwd=$PWD
-cwd=${cwd// /\\\ }
+cwd=$(escape_vim_path "$PWD")
 
-file2=""
-if [ -f "$2" ]; then
-    file2=$2
-    file2=${file2// /\\\ }
-    file2=${file2//(/\\\(}
-    file2=${file2//)/\\\)}
-fi
+# 2. Target tmux window doesn't exist yet -> create it and pass all files
+tmux select-window -t "$SID:$WIN" > /dev/null 2>&1
+if [ $? -ne 0  ]; then
+    printf -v SHELL_ARGS '%q ' "${RAW_FILES[@]}"
+    tmux new-window -n "$WIN" -t "$SID:$WID" "stty -ixon; $prog $SHELL_ARGS"
+    tmux select-window -t "$SID:$WIN"
 
-file3=""
-if [ -f "$3" ]; then
-    file3=$3
-    file3=${file3// /\\\ }
-    file3=${file3//(/\\\(}
-    file3=${file3//)/\\\)}
-fi
-
-tmux select-window -t $SID:$WIN > /dev/null 2>&1
-if [ $? -ne 0 ]; then
-    #echo $WIN, $SID, $WID, $prog, $file, $file2
-    tmux new-window -n $WIN -t $SID:$WID "stty -ixon; $prog $file $file2 $file3"
-    tmux select-window -t $SID:$WIN
-
-    if [ ! -z "$search" ]; then
+    if [ -n "$search"  ]; then
         tmux set-buffer "/\V$search"
-        tmux paste-buffer -t $SID:$WID
-        tmux send-keys -t $SID:$WID C-m
-        tmux send-keys -t $SID:$WID zz
+        tmux paste-buffer -t "$SID:$WID"
+        tmux send-keys -t "$SID:$WID" C-m
+        tmux send-keys -t "$SID:$WID" zz
     fi
 
     exit 0
 fi
 
-if [ $diff -eq 1 ]; then
-    $prog $file $file2 $file3
+# 3. Diff mode when diff window already exists -> launch vimdiff with all files
+if [ "$diff" -eq 1  ]; then
+    "$prog" "${RAW_FILES[@]}"
     exit 0
 fi
 
-tmux send-keys -t $SID:$WID escape
+# 4. Existing Vim tmux window -> cd once, then open each file into the buffer list
+tmux send-keys -t "$SID:$WID" escape
 tmux set-buffer ":cd $cwd"
-tmux paste-buffer -t $SID:$WID
-tmux send-keys -t $SID:$WID C-m
+tmux paste-buffer -t "$SID:$WID"
+tmux send-keys -t "$SID:$WID" C-m
 
-tmux set-buffer ":$exe $file"
-tmux paste-buffer -t $SID:$WID
-tmux send-keys -t $SID:$WID C-m
+for f in "${ESCAPED_FILES[@]}"; do
+    tmux set-buffer ":$exe $f"
+    tmux paste-buffer -t "$SID:$WID"
+    tmux send-keys -t "$SID:$WID" C-m
+done
 
-if [ ! -z "$cmd" ]; then
+if [ -n "$cmd"  ]; then
     tmux set-buffer ":$cmd"
-    tmux paste-buffer -t $SID:$WID
-    tmux send-keys -t $SID:$WID C-m
+    tmux paste-buffer -t "$SID:$WID"
+    tmux send-keys -t "$SID:$WID" C-m
 fi
 
-if [ ! -z "$search" ]; then
+if [ -n "$search"  ]; then
     tmux set-buffer "/\V$search"
-    tmux paste-buffer -t $SID:$WID
-    tmux send-keys -t $SID:$WID C-m
-    tmux send-keys -t $SID:$WID zz
+    tmux paste-buffer -t "$SID:$WID"
+    tmux send-keys -t "$SID:$WID" C-m
+    tmux send-keys -t "$SID:$WID" zz
 fi
 
 exit 0
