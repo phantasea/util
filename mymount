@@ -163,6 +163,7 @@ if [[ $mnt -eq 0 ]];  then
   [[ $aud  == 1 ]] && [[ $wca != 0 ]] && echo auds-umnt      && {
       sudo umount /opt/.porn/auds
       sudo umount /home/simone/.porn/auds
+      sudo umount /home/simone/.porn/AIAV
       sudo umount /media/simone/winX/auds
   }
   [[ $pic  == 1 ]] && [[ $wci != 0 ]] && echo pics-umnt && {
@@ -224,6 +225,10 @@ if [[ $wcpriv -eq 0 ]];  then
     sleep 1s
     echo +home/auds+++
     sudo mount -t ecryptfs /home/simone/.porn/auds /home/simone/.porn/auds -o $RWRO,$CRYPTOPTS
+
+    sleep 1s
+    echo +home/AIAV+++
+    sudo mount -t ecryptfs /home/simone/.porn/AIAV /home/simone/.porn/AIAV -o $RWRO,$CRYPTOPTS
 
     if [[ $wcb -eq 0 ]]; then
       echo +winX-auds+++
@@ -380,6 +385,11 @@ exist_sdz_src=0; [ -e /dev/disk/by-label/sandisk_z ]      && exist_sdz_src=1
       spawn sudo umount /home/simone/.porn/auds
       expect "password"
       send "$password\r"
+
+      puts "\n\n-home/AIAV-"
+      spawn sudo umount /home/simone/.porn/AIAV
+      expect "password"
+      send "$password\r"
     }
 
     if {$sdo == 1 && $wco != 0 && $exist_sdo_src == 1} {
@@ -515,6 +525,14 @@ exist_sdz_src=0; [ -e /dev/disk/by-label/sandisk_z ]      && exist_sdz_src=1
 
     puts "\n\n+home/auds+"
     spawn sudo mount -t ecryptfs /home/simone/.porn/auds /home/simone/.porn/auds -o $RWRO,$CRYPTOPTS
+    expect "password"
+    send "$password\r"
+    expect "Passphrase"
+    sleep 0.5
+    send "$passphrase\r"
+
+    puts "\n\n+home/AIAV+"
+    spawn sudo mount -t ecryptfs /home/simone/.porn/AIAV /home/simone/.porn/AIAV -o $RWRO,$CRYPTOPTS
     expect "password"
     send "$password\r"
     expect "Passphrase"
