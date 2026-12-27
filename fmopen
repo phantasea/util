@@ -1,7 +1,7 @@
 #! /usr/bin/env bash
 
 SID=0
-WID=9
+WID=0
 
 if [ -z "$DISPLAY" ]; then
     CMD='vifm --server-name vifm-tty'
@@ -9,8 +9,8 @@ if [ -z "$DISPLAY" ]; then
 else
     SID=$(tmux display-message -p '#S')
     [[ -z $SID ]] && SID=1
-    CMD='ranger'
-    WIN='ranger'
+    CMD='vifmrun'
+    WIN='vifmrun'
 fi
 
 # not in tmux session
@@ -25,34 +25,21 @@ fi
 
 [[ $(tmux ls | egrep "^13:.*attached") ]] && SID=13
 
-while getopts "bBz" opt; do
+while getopts "bB" opt; do
     case $opt in
         b)
-            WID=0
-
-            if [ -z "$DISPLAY" ]; then
-                #CMD='cd $(< $HOME/.cache/ranger/rangerdir); ranger --choosedir=$HOME/.cache/ranger/rangerdir'
-                CMD='ranger'
-                WIN='ranger'
-            else
-                CMD='vifmrun'
-                WIN='vifmrun'
-            fi
+            WID=9
+            CMD='ranger'
+            WIN='ranger'
             ;;
 
         B)
-            WID=2
-            WIN='clifm'
-            CMD='clifm --no-history --trash-dir=/var/tmp/Trash'
-            ;;
-
-        z)
             WID=15
             WIN='yazi'
             CMD='yazi ~/temp /opt/.porn 2>/dev/null'
             ;;
 
-        ?)  echo 'Usage: fmopen [-bBz]'
+        ?)  echo 'Usage: fmopen [-bB]'
             exit 1;;
     esac
 done
@@ -60,12 +47,12 @@ done
 shift $((OPTIND-1))
 
 if [ $# -ne 0 ]; then
-    echo 'Usage1: fmopen [-bBz]'
+    echo 'Usage1: fmopen [-bB]'
     exit 1
 fi
 
 if [ $SID -eq 2 ]; then
-    WID=9
+    WID=15
     WIN='yazi'
     CMD='yazi ~/temp /opt/.porn 2>/dev/null'
 fi

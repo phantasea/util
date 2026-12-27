@@ -9,8 +9,8 @@ fi
 
 [[ -z "$DISPLAY" ]] && SID=0 || SID=1
 [[ -z "$TMUX" ]] && SID=12  #not in tmux session
-[[ $(tmux ls | egrep "^13:.*attached") ]] && SID=13
-[[ "$(tmux display-message -p -F '#{session_name}')" == "nova" ]] && SID="nova"
+[[ $(tmux ls 2>/dev/null | grep -E "^13:.*attached") ]] && SID=13
+[[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova" ]] && SID="nova"
 WID=8
 WIN="webopen"
 
@@ -47,52 +47,51 @@ while getopts "bBx" opt; do
 done
 shift $((OPTIND-1))
 
-if [ $# -gt 1 ]; then
-    echo 'Usage1: webview [-bB] URI'
-    exit 1
+if [ $# -eq 0 ]; then
+    set -- "."
 fi
 
-URI="."
-if [ ! -z "$1" ]; then
-    if [ -f "$1" ] || [ -d "$1" ]; then
-        URI=$(realpath -s "$1")
-        URI="file://${URI}"
+# Resolve all arguments into an array of URIs
+URIS=()
+for arg in "$@"; do
+    if [ -e "$arg"  ]; then
+        abs_path=$(realpath -s "$arg")
+        URIS+=("file://${abs_path}")
     else
-        URI=$1
-        if [[ ! $1 =~ "http" ]]; then
-            URI="http://"$URI
+        uri="$arg"
+        if [[ ! "$uri" =~ ^https?://  ]] && [[ ! "$uri" =~ ^file://  ]]; then
+            uri="http://${uri}"
         fi
+        URIS+=("$uri")
     fi
-fi
+done
 
 if [[ $CMD =~ "firefox" ]] || [[ $CMD =~ "vimb" ]]; then
-    $CMD "$URI" > /dev/null 2>&1 &
-    i3-msg workspace misc
+    "$CMD" "${URIS[@]}" > /dev/null 2>&1 &
+    i3-msg workspace misc > /dev/null 2>&1
     exit 0
 fi
 
-#URI=${URI// /\\\ }
-#URI=${URI//(/\\\(}
-#URI=${URI//)/\\\)}
-#URI=${URI//</\\\<}
-#URI=${URI//>/\\\>}
-#URI=${URI//|/\\\|}
-
 tmux has-session -t $SID 2>/dev/null
 if [ $? -ne 0 ]; then
-    setterm -cursor on; $CMD "$URI"
+    setterm -cursor on
+    eval "$CMD \"\$@\"" -- "${URIS[@]}"
     exit 0
 fi
 
 tmux select-window -t $SID:$WIN > /dev/null 2>&1
 if [ $? -ne 0 ]; then
-    tmux new-window -n $WIN -t $SID:$WID "stty -ixon; $CMD \"$URI\""
+    quoted_uris=$(printf " %q" "${URIS[@]}")
+    tmux new-window -n $WIN -t $SID:$WID "stty -ixon; $CMD${quoted_uris}"
     exit 0
 fi
 
-tmux send-keys -t $SID:$WID O
-tmux set-buffer "$URI"
-tmux paste-buffer -t $SID:$WID
-tmux send-keys -t $SID:$WID C-m
+for uri in "${URIS[@]}"; do
+    tmux send-keys -t $SID:$WID O
+    printf '%s' "$uri" | tmux load-buffer -
+    tmux paste-buffer -t $SID:$WID
+    tmux send-keys -t $SID:$WID C-m
+    sleep 0.2
+done
 
 exit 0
