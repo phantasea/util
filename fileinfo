@@ -1,55 +1,70 @@
 #!/bin/bash
+set -euo pipefail
 
 tsls=0
+
+usage() {
+    echo "Usage: $(basename "$0") [-t] [file]" >&2
+    exit 1
+}
+
 while getopts "t" opt; do
     case $opt in
-        t)
-            tsls=1 ;;
-        ?)
-            echo 'Usage: fileinfo [-t]'
-            exit 1;;
+        t) tsls=1 ;;
+        ?) usage ;;
     esac
 done
-shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
+shift $((OPTIND-1))
+
+#sudo apt install task-spooler  //tsp
+if [ "$tsls" -eq 1  ]; then
+    tsp | awk '
+        $2 ~ /^(running|queued|finished)$/ {
+            state = $2
+            idx = index($0, "mpg321")
+            cmd = (idx > 0) ? substr($0, idx) : $0
+            printf "%-8s | %s\n", state, cmd
+        }
+    '
+    exit 0
+fi
+
+if [ $# -eq 0  ] || [ ! -e "$1"  ]; then
+    usage
+fi
 
 MIMETYPE=$(mimetype -b -- "$1")
 case "$MIMETYPE" in
     audio/*)
-        [[ $tsls -eq 1 ]] && {
-            tsp | grep running  | sed -e 's/mpg321/mpgXXX running  | mpg321/' | awk -F"mpgXXX " '{print $2}'
-            echo '--------'
-            tsp | grep queued   | sed -e 's/mpg321/mpgXXX queued   | mpg321/' | awk -F"mpgXXX " '{print $2}'
-            echo '--------'
-            tsp | grep finished | sed -e 's/mpg321/mpgXXX finished | mpg321/' | awk -F"mpgXXX " '{print $2}'
-
-            exit 0
-        }
-
-        #(exiftool "$1" |grep Bitrate |cut -d':' -f 2 |sed -e 's/[ \t]*//g' && exiftool "$1" |grep ^Duration |cut -d':' -f 2-4) |tr -d '\n'
-        output=$((mediainfo "$1" | grep 'Bit rate  ' | cut -d: -f2 | sed -e 's/\s//g' && mediainfo "$1"| grep Duration | head -1 | cut -d: -f2 | sed -e 's/\smin/min/' | sed -e 's/\ss/s/') | tr -d '\n')
-        [[ -z $output ]] && echo "No output!" || echo $output
-        exit 0;;
+        output=$(mediainfo --Output='General;%BitRate/String% | %Duration/String%' "$1")
+        if [ -z "$output"  ]; then
+            echo "No output!"
+        else
+            echo "$output"
+        fi
+        ;;
 
     video/*)
-        (exiftool "$1" |grep 'Image Size' |cut -d':' -f 2 |sed -e 's/^[ \t]*//' && exiftool "$1" |grep ^Duration |cut -d':' -f 2-4) |tr -d '\n' && mediainfo "$1" | grep 'Audio #' | tail -1 | cut -d'o' -f2
-        exit 0;;
+        mediainfo --Output='Video;%Width%x%Height% | %Duration/String%' "$1"
+        ;;
 
     image/*)
-        exiftool "$1" |grep 'Image Size' |cut -d':' -f 2 |sed -e 's/^[ \t]*//'
-        #identify "$1" | cut -d' ' -f 3
-        exit 0;;
+        exiftool -s3 -ImageSize "$1"
+        ;;
 
     inode/directory | inode/mount-point)
-        #df -h "$1" |egrep -iv 'Used' |sed 's/\s\+/ /g' |cut -d' ' -f 4
-        output1=$(df -h "$1" |sed '1d' |awk '{print $4 "/" $2}')
-        output2=$(lsattr -d "$1")
+        output1=$(df -h -- "$1" | awk 'NR==2 {print $4 "/" $2}')
+        output2=$(lsattr -d -- "$1" 2>/dev/null || true)
         echo "$output1" "$output2"
-        exit 0;;
+        ;;
 
     application/epub+zip)
-        kzgrep --max-size 20000000 --entries "*.html" -efh 作者： "$1" | cut -d'>' -f2 | cut -d'<' -f1
-        exit 0;;
+        kzgrep --max-size 20000000 --entries "*.html" -efh "作者：" "$1" | sed -n 's/.*>\([^<]*\)<.*/\1/p' | head -n 1
+        ;;
+
+    *)
+        echo "MIMETYPE = \"$MIMETYPE\""
+        ;;
 esac
 
-echo "MIMETYPE = \"$MIMETYPE\""
 exit 0
