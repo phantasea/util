@@ -1,22 +1,44 @@
 #!/bin/bash
+set -euo pipefail
 
-# Create File List
-echo "" > mylist.txt
-
-filetype="mp3"
-if [[ "$1" =~ "mp4" ]]; then
-    filetype="mp4"
+if [ $# -lt 2  ]; then
+    echo "Usage: $(basename "$0") <file1> <file2> [file3 ...]" >&2
+    exit 1
 fi
 
-for file in "$@"
-do
-    echo file $file >> mylist.txt
+# Detect extension from the first file (preserves mp3, mp4, mkv, m4a, wav, etc.)
+first_file="$1"
+ext="${first_file##*.}"
+if [[ -z "$ext" || "$ext" == "$first_file"  ]]; then
+    ext="mp3"
+fi
+
+# Avoid overwriting an existing output.<ext> file
+out_file="output.${ext}"
+if [ -e "$out_file"  ]; then
+    out_file="output_$(date +%Y%m%d_%H%M%S).${ext}"
+fi
+
+# Use a secure temp file and clean it up automatically on exit/error
+list_file=$(mktemp)
+trap 'rm -f -- "$list_file"' EXIT
+
+for file in "$@"; do
+    if [ ! -f "$file"  ]; then
+        echo "Error: '$file' does not exist or is not a regular file." >&2
+    fi
+    # Resolve absolute path and escape single quotes for ffmpeg concat demuxer: ' -> '\'
+    abs_path=$(realpath -- "$file")
+    escaped_path=${abs_path//\'/\'\\\'\'}
+    printf "file '%s'\n" "$escaped_path" >> "$list_file"
 done
 
-# Concatenate Files
-ffmpeg -loglevel quiet -f concat -safe 0 -i mylist.txt -c copy output.${filetype}
+# Run ffmpeg (hide banner, show only actual errors, avoid interactive stdin)
+ffmpeg -hide_banner -loglevel error -nostdin \
+    -f concat -safe 0 -i "$list_file" \
+    -c copy -- "$out_file"
 
-[ -f mylist.txt ] && rm mylist.txt
+echo "Created: $out_file"
 
 exit 0
 
