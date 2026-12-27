@@ -1,54 +1,102 @@
 #!/bin/bash
+set -euo pipefail
 
-#ffmpeg -i inputfile -ss starttime -t duration -vn -codec copy -loglevel quiet outputfile
-#ffmpeg -i 2.艾辰-错位时空.mp4 -map 0:a 2.艾辰-错位时空.mp3
-#audcut -a input.mp4 output.mp3
-#audcut starttime stoptime input.mp3 output.mp3
+#audcut 01:15 03:40 song.mp3
+#audcut 00:05:10.5 00:12:00 podcast.m4a
+#audcut 30 95 track.mp3 chorus_clip.mp3
+#audcut -x 02:10 03:05 episode.mp3
+#audcut -x 0 15.5 recording.wav recording_trimmed.wav
+#audcut -a video.mp4
+#audcut -a 2.艾辰-错位时空.mp4 2.艾辰-错位时空.mp3
 
 all=0
 xout=0
+
+usage() {
+    cat >&2 <<EOF
+Usage:
+  $(basename "$0") -a <input_video> [output_audio]
+  $(basename "$0") -x <start_time> <stop_time> <input_file> [output_file]
+  $(basename "$0") <start_time> <stop_time> <input_file> [output_file]
+
+  Time format: SS, MM:SS, or HH:MM:SS (e.g., 90, 01:30, 00:01:30.5)
+EOF
+    exit 1
+}
+
+check_out_file() {
+  if [ -e "$1"  ] || [ -L "$1"  ]; then
+    echo "Error: '$1' already exists." >&2
+    exit 1
+  fi
+}
+
+default_out_file() {
+    local in_file="$1"
+    local ext="${in_file##*.}"
+    [[ -z "$ext" || "$ext" == "$in_file"  ]] && ext="mp3"
+    printf '%s.%s\n' "$in_file" "$ext"
+}
+
+# Convert SS, MM:SS, or HH:MM:SS to total seconds (supports integer or decimal)
+to_seconds() {
+    local ts="$1"
+    if [[ ! "$ts" =~ ^[0-9]+(:[0-9]+){0,2}(\.[0-9]+)?$  ]]; then
+        echo "Error: Invalid timestamp '$ts'" >&2
+        exit 1
+    fi
+
+    local h=0 m=0 s=0
+    IFS=':' read -r -a parts <<< "$ts"
+    case ${#parts[@]} in
+        1) s="${parts[0]}" ;;
+        2) m="${parts[0]}"; s="${parts[1]}" ;;
+        3) h="${parts[0]}"; m="${parts[1]}"; s="${parts[2]}" ;;
+    esac
+    # Use awk for clean floating-point support (e.g. 01:23.5) without bc
+    awk -v h="$h" -v m="$m" -v s="$s" 'BEGIN { printf "%.3f", (h * 3600) + (m * 60) + s  }'
+}
+
 while getopts "ax" opt; do
     case $opt in
-        a)
-            all=1 ;;
-        x)
-            xout=1 ;;
-
-        ?)  echo 'Usage: audcut [-ax]'
-            exit 1;;
+        a) all=1 ;;
+        x) xout=1 ;;
+        ?) usage ;;
     esac
 done
-
 shift $((OPTIND-1))
 
 if [ $all -eq 1 ]; then
-    ffmpeg -i "$1" -map 0:a -loglevel quiet "$2"
+    { [ $# -lt 1  ] || [ ! -f "$1"  ];  } && usage
+    out_file="${2:-${1}.mp3}"
+    check_out_file "$out_file"
+    ffmpeg -hide_banner -loglevel error -nostdin -i "$1" -vn -map 0:a "$out_file"
+    echo "Extracted audio: $out_file"
     exit 0
 fi
 
-if [ $xout -eq 1 ]; then
-    t1=$(echo $1 | sed 's/^/((/; s/:/)*60+/g' | bc)
-    t2=$(echo $2 | sed 's/^/((/; s/:/)*60+/g' | bc)
-    timediff=$(expr $t2 - $t1)
-    echo timediff=$timediff
-    #ffmpeg -i input.mp3 -af "aselect='not(between(t,t1,t2)+between(t,t3,t4))'" output.mp3
-    #ffmpeg -i input.mp3 -filter_complex "[0]atrim=duration=$timediff[a];[0]atrim=start=$t1[b];[a][b]concat=n=2:v=0:a=1" output.mp3
-    ffmpeg -i "$3" -vn -loglevel quiet \
-           -af "aselect='not(between(t,$t1,$t2))', asetpts=N/SR/TB" \
-           "$4"
-           #-vf "select='not(between(t,$t1,$t2))', setpts=N/FRAME_RATE/TB" \
+{ [ $# -lt 3 ] || [ ! -f "$3" ]; } && usage
+t1=$(to_seconds "$1")
+t2=$(to_seconds "$2")
+dur=$(awk -v a="$t1" -v b="$t2" 'BEGIN { printf "%.3f", b - a  }')
 
+if awk -v d="$dur" 'BEGIN { exit !(d <= 0)  }'; then
+    echo "Error: stop_time ($2) must be greater than start_time ($1)." >&2
+    exit 1
+fi
+
+out_file="${4:-$(default_out_file "$3")}"
+check_out_file "$out_file"
+
+if [ $xout -eq 1  ]; then
+    echo "Cutting out segment: ${1} -> ${2} (${dur}s)"
+    ffmpeg -hide_banner -loglevel error -nostdin -i "$3" -vn \
+        -af "aselect='not(between(t,$t1,$t2))',asetpts=N/SR/TB" \
+        "$out_file"
+    echo "Created: $out_file"
     exit 0
 fi
 
-start=$(date --utc --date "$1" +%s)
- stop=$(date --utc --date "$2" +%s)
-  dur=$(date --utc --date "1970-01-01 $[$stop-$start] sec" "+%T")
-
-suff="mp3"
-if [[ "$3" =~ "mp4" ]]; then
-    suff="mp4"
-fi
-
-echo timedur=$dur
-ffmpeg -i "$3" -ss "$1" -t "$dur" -vn -codec copy -loglevel quiet "$3"."$suff"
+echo "Trimming: ${1} -> ${2} (duration: ${dur}s)"
+ffmpeg -hide_banner -loglevel error -nostdin -ss "$t1" -t "$dur" -i "$3" -vn -c copy "$out_file"
+echo "Created: $out_file"
