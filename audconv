@@ -1,24 +1,53 @@
 #!/bin/bash
-
-[[ -z "$1" ]] && exit 1
+set -euo pipefail
 
 rate=96
 while getopts "r:" opt; do
     case $opt in
         r)
+           if [[ ! "$OPTARG" =~ ^[0-9]+$  ]] || [ "$OPTARG" -le 0  ]; then
+              echo "Error: Bitrate must be a positive integer (e.g., 64, 96, 128)." >&2
+              exit 1
+           fi
            rate="$OPTARG"
            ;;
 
-        ?) echo 'Usage: audconv [-r rate] <file>'
-           exit 1;;
+        ?)
+           echo "Usage1: $(basename "$0") [-r rate] <file ...>" >&2
+           exit 1
+           ;;
     esac
 done
-shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
+shift $((OPTIND-1))
 
-#bitrate=$(mediainfo "$1" | grep 'Bit rate  ' | cut -d: -f2 | sed -e 's/\s//g')
-#if [[ $bitrate =~ ^(64|96)\.[0-9]kb/s ]]; then
-#    echo $bitrate [skip]
-#    exit 0
-#fi
+if [ $# -eq 0  ]; then
+    echo "Usage2: $(basename "$0") [-r rate] <file ...>" >&2
+    exit 1
+fi
 
-ffmpeg -i "$1" -b:a ${rate}k -loglevel quiet "$1.mp3"
+for file in "$@"; do
+    if [ ! -f "$file"  ]; then
+        echo "Skip: '$file' is not a regular file." >&2
+        continue
+    fi
+
+    out_file="${file}.mp3"
+    if [ -e "$out_file"  ]; then
+        echo "Skip: '$out_file' already exists." >&2
+        continue
+    fi
+
+    ffmpeg -i "$file" -b:a ${rate}k -loglevel quiet "$out_file"
+
+    # Write to a temp file first so failed/interrupted runs don't leave partial MP3s
+    #tmp_file=$(mktemp "${out_file}.XXXXXX.mp3")
+    #if ffmpeg -y -hide_banner -loglevel error -nostdin -i "$file" -vn -c:a libmp3lame -b:a "${rate}k" "$tmp_file"; then
+    #    mv -f -- "$tmp_file" "$out_file"
+    #    echo "Converted: $out_file (${rate}k)"
+    #else
+    #    rm -f -- "$tmp_file"
+    #    echo "Error: Failed to convert '$file'." >&2
+    #fi
+done
+
+exit 0
