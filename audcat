@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-if [ $# -lt 2  ]; then
+if [ $# -lt 2 ]; then
     echo "Usage: $(basename "$0") <file1> <file2> [file3 ...]" >&2
     exit 1
 fi
@@ -9,13 +9,13 @@ fi
 # Detect extension from the first file (preserves mp3, mp4, mkv, m4a, wav, etc.)
 first_file="$1"
 ext="${first_file##*.}"
-if [[ -z "$ext" || "$ext" == "$first_file"  ]]; then
+if [[ -z "$ext" || "$ext" == "$first_file" ]]; then
     ext="mp3"
 fi
 
 # Avoid overwriting an existing output.<ext> file
 out_file="output.${ext}"
-if [ -e "$out_file"  ]; then
+if [ -e "$out_file" ]; then
     out_file="output_$(date +%Y%m%d_%H%M%S).${ext}"
 fi
 
@@ -24,7 +24,7 @@ list_file=$(mktemp)
 trap 'rm -f -- "$list_file"' EXIT
 
 for file in "$@"; do
-    if [ ! -f "$file"  ]; then
+    if [ ! -f "$file" ]; then
         echo "Error: '$file' does not exist or is not a regular file." >&2
     fi
     # Resolve absolute path and escape single quotes for ffmpeg concat demuxer: ' -> '\'

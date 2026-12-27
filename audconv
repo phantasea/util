@@ -5,7 +5,7 @@ rate=96
 while getopts "r:" opt; do
     case $opt in
         r)
-           if [[ ! "$OPTARG" =~ ^[0-9]+$  ]] || [ "$OPTARG" -le 0  ]; then
+           if [[ ! "$OPTARG" =~ ^[0-9]+$ ]] || [ "$OPTARG" -le 0 ]; then
               echo "Error: Bitrate must be a positive integer (e.g., 64, 96, 128)." >&2
               exit 1
            fi
@@ -20,19 +20,19 @@ while getopts "r:" opt; do
 done
 shift $((OPTIND-1))
 
-if [ $# -eq 0  ]; then
+if [ $# -eq 0 ]; then
     echo "Usage2: $(basename "$0") [-r rate] <file ...>" >&2
     exit 1
 fi
 
 for file in "$@"; do
-    if [ ! -f "$file"  ]; then
+    if [ ! -f "$file" ]; then
         echo "Skip: '$file' is not a regular file." >&2
         continue
     fi
 
     out_file="${file}.mp3"
-    if [ -e "$out_file"  ]; then
+    if [ -e "$out_file" ]; then
         echo "Skip: '$out_file' already exists." >&2
         continue
     fi

@@ -1,35 +1,60 @@
 #!/bin/bash
+set -euo pipefail
 
-CMD="mpg321 -q"
+use_tsp=1
+CMD=(mpg321 -q)
+
+usage() {
+    echo "Usage: $(basename "$0") [-bB] <file ...>" >&2
+    exit 1
+}
+
 while getopts "bB" opt; do
     case $opt in
         b)
-            [[ -z "$DISPLAY" ]] && CMD="mplayer" || CMD="mpv 2>/dev/null"
+            use_tsp=0
+            if [ -z "${DISPLAY:-}" ]; then
+                CMD=(mplayer)
+            else
+                CMD=(mpv)
+            fi
             ;;
         B)
-            [[ -z "$DISPLAY" ]] && CMD="mpv --vo=drm 2>/dev/null" || CMD="mplayer -vo x11"
+            use_tsp=0
+            if [ -z "${DISPLAY:-}" ]; then
+                CMD=(mpv --vo=drm)
+            else
+                CMD=(mplayer -vo x11)
+            fi
             ;;
         ?)
-            echo 'Usage: audplay [-bB] <file>'
-            exit 1;;
+            usage
     esac
 done
 shift $((OPTIND -1))
 
-if [ $# -gt 1 ] || [ $# -eq 0 ]; then
-    echo 'Usage1: audplay [-bB] <file>'
+[ $# -eq 0 ] && usage
+
+FILES=()
+for file in "$@"; do
+    if [ ! -f "$file" ]; then
+        echo "Skip: '$file' is not a regular file." >&2
+        continue
+    fi
+    FILES+=("$file")
+done
+
+if [ ${#FILES[@]} -eq 0 ]; then
+    echo "Error: No valid audio files to play." >&2
     exit 1
 fi
 
-if [ ! -f "$1" ]; then
-    echo 'Usage2: audplay [-bB] <file>'
-    exit 1
-fi
-
-if [[ $CMD =~ "mpg" ]]; then
-    tsp $CMD "$1" > /dev/null 2>&1
+if [ "$use_tsp" -eq 1 ]; then
+    for file in "${FILES[@]}"; do
+        tsp "${CMD[@]}" "$file" > /dev/null 2>&1
+    done
 else
-    $CMD "$1" > /dev/null 2>&1
+    "${CMD[@]}" "${FILES[@]}" > /dev/null 2>&1
 fi
 
 exit 0
