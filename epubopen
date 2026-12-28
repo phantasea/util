@@ -1,49 +1,47 @@
-#! /bin/bash
+#!/bin/bash
+set -euo pipefail
 
-if [ -z "$DISPLAY" ]; then
-    CMD="epy"
+if [ -z "${DISPLAY:-}" ]; then
+    CMD=(epy)
 else
-    CMD="zathura"
+    CMD=(zathura)
 fi
 
-[[ -z "$DISPLAY" ]] && SID=0 || SID=1
-[[ -z "$TMUX" ]] && SID=12  #not in tmux session
-[[ $(tmux ls | egrep "^13:.*attached") ]] && SID=13
-[[ "$(tmux display-message -p -F '#{session_name}')" == "nova" ]] && SID="nova"
+[[ -z "${DISPLAY:-}"  ]] && SID=0 || SID=1
+[[ -z "${TMUX:-}"  ]] && SID=12  #not in tmux session
+tmux ls 2>/dev/null | grep -qE "^13:.*attached" && SID=13
+[[ -n "${TMUX:-}" ]] && [[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova" ]] && SID="nova"
 WID=14
 WIN="epubopen"
 
-#If an option should be followed by an argument, it should be followed by a ":".
-#The leading ":" suppresses error messages from getopts.
+usage() {
+    echo "Usage: $(basename "$0") [-bB] <file>" >&2
+    exit 1
+}
+
 while getopts "bB" opt; do
     case $opt in
         b)
-            if [ ! -z "$DISPLAY" ]; then
-                CMD="ebook-viewer -f"
-            fi
+            [ -n "${DISPLAY:-}" ] && CMD=(ebook-viewer -f)
             ;;
         B)
-            if [ ! -z "$DISPLAY" ]; then
-                CMD="mupdf"
-            fi
+            [ -n "${DISPLAY:-}" ] && CMD=(mupdf)
             ;;
-        ?) echo 'Usage: epubopen [-bB] <file>'
-           exit 1;;
+        ?)
+            usage
+            ;;
     esac
 done
+shift $((OPTIND - 1))
 
-shift $((OPTIND -1))  #This tells getopts to move on to the next argument.
+[ $# -ne 1 ] && usage
 
-if [ $# -gt 1 ]; then
-    echo "Only one file supported!"
+if [ ! -f "$1"  ]; then
+    echo "Error: '$1' is not a regular file!" >&2
     exit 1
 fi
 
-file="$1"
-if [ ! -f "$file" ]; then
-    echo "$file is not a file!"
-    exit 1
-fi
+file=$(realpath -- "$1")
 
 maxsize=15000000
 size=$(stat -c %s -- "$1")
@@ -52,26 +50,31 @@ if [ $size -gt $maxsize ]; then
     exit 1
 fi
 
-if [ ! -z "$DISPLAY" ]; then
-    #mupdf "$file" & sleep 0.2 && xdotool key --window $(xdotool search --pid $!) f Shift+w
-    $CMD "$file" 2>/dev/null &
-    i3-msg workspace "misc" >/dev/null
+# GUI (X11) mode
+if [ -n "${DISPLAY:-}" ]; then
+    "${CMD[@]}" "$file" >/dev/null 2>&1 &
+    disown
+    if command -v i3-msg >/dev/null 2>&1; then
+        i3-msg workspace "misc" >/dev/null 2>&1 || true
+    fi
     exit 0
 fi
 
-tmux has-session -t $SID 2>/dev/null
-if [ $? -ne 0 ]; then
-    setterm -cursor off; "$CMD" "$file"
+# TTY fallback when target tmux session does not exist
+if ! tmux has-session -t "$SID" 2>/dev/null; then
+    trap 'setterm -cursor on 2>/dev/null || true' EXIT
+    setterm -cursor off 2>/dev/null || true
+    "${CMD[@]}" "$file"
     exit 0
 fi
 
-tmux select-window -t $SID:$WIN > /dev/null 2>&1
-if [ $? -ne 0 ]; then
-    tmux new-window -n $WIN -t $SID:$WID "setterm -cursor off; $CMD \"$file\""
+# Open or focus the dedicated tmux window
+if ! tmux select-window -t "$SID:$WIN" >/dev/null 2>&1; then
+    printf -v escaped_file '%q' "$file"
+    tmux new-window -n "$WIN" -t "$SID:$WID" \
+        "trap 'setterm -cursor on' EXIT; setterm -cursor off; ${CMD[*]} $escaped_file"
 fi
 
-if [ -z "$DISPLAY" ]; then
-    tmux send-keys -t $SID:$WID w
-fi
+tmux send-keys -t "$SID:$WID" w
 
 exit 0
