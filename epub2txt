@@ -1,64 +1,71 @@
 #!/usr/bin/bash
+set -euo pipefail
 
-opts=""
+opts=()
 appid=1
-while getopts "123r" opt; do
+force=0
+
+usage() {
+    echo "Usage: $(basename "$0") [-123rf] <epub_file ...>" >&2
+    exit 1
+}
+
+while getopts "123rf" opt; do
     case $opt in
-        1)
-            appid=1 ;;
-        2)
-            appid=2 ;;
-        3)
-            appid=3 ;;
-        r)
-            opts+=" -r" ;;
-        ?)
-            echo 'Usage: epub2txt [-123r] <epub_file>'
-            exit 1;;
+        1) appid=1 ;;
+        2) appid=2 ;;
+        3) appid=3 ;;
+        r) opts+=("-r") ;;
+        ?) usage ;;
     esac
 done
-shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
+shift $((OPTIND-1))
 
-if [ -z "$1" ]; then
-    echo 'Usage: epub2txt [-123] <epub_file>'
-    exit 1
-fi
-
-if [ ! -f "$1" ]; then
-    echo "<$1> is not a file!"
-    exit 2
-fi
-
-filename=$(basename -- "$1")
-fileext="${filename##*.}"
-filebase="${filename%.*}"
-#echo $filename
+[ $# -eq 0 ] && usage
 
 shopt -s nocasematch
-if [[ "$fileext" != "epub" ]]; then
-    echo "<$1> is not an EPUB file!"
-    exit 3
-fi
 
-filepath=$(realpath -- "$1")
-dirname=$(dirname -- "$filepath")
-cd -- "$dirname"
+for file in "$@"; do
+    if [ ! -f "$file" ]; then
+        echo "Skip: <$file> is not a regular file!" >&2
+        continue
+    fi
 
-if [ $appid = "1" ]; then
-    /opt/util/bins/epub2txt1 $opts "$filename"  > "$filebase".txt
-else
-    /opt/util/bins/epub2txt${appid}  "$filename"
-fi
+    filename=$(basename -- "$file")
+    fileext="${filename##*.}"
+    filebase="${filename%.*}"
+
+    if [[ "$fileext" != "epub" ]] || [[ "$fileext" == "$filename" ]]; then
+        echo "Skip: <$file> is not an EPUB file!" >&2
+        continue
+    fi
+
+    filepath=$(realpath -- "$file")
+    dirname=$(dirname -- "$filepath")
+
+    (
+        cd -- "$dirname"
+        if [ "$appid" -eq 1 ]; then
+            out_file="${filebase}.txt"
+            if [ "$force" -eq 0 ] && [ -e "$out_file" ]; then
+                echo "Skip: '$out_file' already exists (use -f to overwrite)." >&2
+                exit 0
+            fi
+
+            tmp_file=$(mktemp "${out_file}.XXXXXX.txt")
+            if /opt/util/bins/epub2txt1 "${opts[@]}" "$filename" > "$tmp_file"; then
+                mv -f -- "$tmp_file" "$out_file"
+                echo "Converted: $dirname/$out_file"
+            else
+                rm -f -- "$tmp_file"
+                echo "Error: Failed to convert '$filename'." >&2
+                exit 1
+            fi
+        else
+            "/opt/util/bins/epub2txt${appid}" "$filename"
+            echo "Converted: $dirname/$filename (mode $appid)"
+        fi
+    )
+done
 
 exit 0
-
-#for path in "$@"; do
-#    file_name="$(basename "$path")"
-#    dir_name="$(dirname "$path")"
-#    case "$file_name" in
-#        .*)
-#            mv -v -- "$path" "$dir_name/${file_name#.}" ;;
-#        *)
-#            mv -v -- "$path" "$dir_name/.$file_name" ;;
-#    esac
-#done
