@@ -1,0 +1,103 @@
+﻿#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+
+import os
+import re
+import sys
+import mimetypes
+from html import escape
+from ebooklib import epub
+
+SUPPORTED_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+
+def natural_key(name):
+    return [int(part) if part.isdigit() else part.lower()
+            for part in re.split(r"(\d+)", name)]
+
+def main():
+    argc = len(sys.argv) - 1
+    if argc < 1 or argc > 2:
+        print(f"Usage: {os.path.basename(sys.argv[0])} <image_dir> [output.epub]", file=sys.stderr)
+        sys.exit(1)
+
+    imgdir = os.path.abspath(sys.argv[1])
+    if not os.path.isdir(imgdir):
+        print(f"Error: '{imgdir}' is not a directory!", file=sys.stderr)
+        sys.exit(1)
+
+    dir_name = os.path.basename(imgdir) or "my_comic"
+    output_filename = (
+        os.path.abspath(sys.argv[2])
+        if argc == 2
+        else os.path.join(imgdir, f"{dir_name}.epub")
+    )
+
+    if os.path.exists(output_filename):
+        print(f"Error: '{output_filename}' already exists.", file=sys.stderr)
+        sys.exit(1)
+
+    image_files = [
+        f for f in sorted(os.listdir(imgdir), key=natural_key)
+        if os.path.isfile(os.path.join(imgdir, f)) and f.lower().endswith(SUPPORTED_EXTS)
+    ]
+
+    if not image_files:
+        print(f"Error: No supported images found in '{imgdir}'.", file=sys.stderr)
+        sys.exit(1)
+
+    book = epub.EpubBook()
+    book.set_identifier(f"comic-{dir_name}")
+    book.set_title(dir_name)
+    book.set_language("en")
+
+    content = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<html xmlns="' + 'http://' + 'www.' + 'w3.org' + '/1999/xhtml">',
+        "<head>",
+        f"<title>{escape(dir_name)}</title>",
+        "<style>body { margin: 0; padding: 0; text-align: center; } img { max-width: 100%; height: auto; display: block; margin: 0 auto; }</style>",
+        "</head>",
+        "<body>",
+    ]
+
+    for idx, filename in enumerate(image_files):
+        src_path = os.path.join(imgdir, filename)
+        with open(src_path, "rb") as f:
+            data = f.read()
+
+        # Store cleanly inside images/ inside the EPUB archive using safe sequential names
+        ext = os.path.splitext(filename)[1].lower()
+        internal_name = f"images/page_{idx:04d}{ext}"
+        media_type = mimetypes.guess_type(filename)[0] or "image/jpeg"
+
+        if idx == 0:
+            book.set_cover(internal_name, data, create_page=False)
+        else:
+            img_item = epub.EpubItem(
+                uid=f"img_{idx:04d}",
+                file_name=internal_name,
+                media_type=media_type,
+                content=data,
+            )
+            book.add_item(img_item)
+
+        content.append(f'<img src="{internal_name}" alt="{escape(filename)}"/>')
+
+    content.append("</body></html>")
+
+    chapter = epub.EpubHtml(title=dir_name, file_name="images.xhtml", lang="en")
+    chapter.content = "\n".join(content)
+    book.add_item(chapter)
+
+    # Required navigation items so 'nav' in spine works across all readers
+    book.toc = (epub.Link("images.xhtml", dir_name, "images"),)
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ["nav", chapter]
+
+    epub.write_epub(output_filename, book, {})
+    print(f"Created: {output_filename} ({len(image_files)} pages)")
+
+
+if __name__ == "__main__":
+    main()
