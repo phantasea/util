@@ -1,45 +1,40 @@
 #!/bin/bash
-# fbtmux: a wrapper script to enable background image with fbterm in tmux (invoked in .bashrc)
+set -euo pipefail
 
-# hide the cursor
-# echo -ne "\e[?25l"
-# setterm -cursor off
+# Avoid unnecessary checks if already inside a tmux session
+[ -n "${TMUX:-}" ] && exit 0
 
 SID=0
-SRV=""
-if [ ! -z "$DISPLAY" ]; then
+SRV=()
+
+if [ -n "${DISPLAY:-}"  ]; then
     SID=1
-    SRV="-L myst"
+    SRV=(-L myst)
 
     #after tmux is spawned, $WEZTERM_PANE and $XTERM_VERSION lost
-    if [ ! -z "$WEZTERM_PANE" ]; then
+    if [ -n "${WEZTERM_PANE:-}"  ]; then
         SID=2
-        SRV="-L wezterm"
-    fi
-    if [ ! -z "$XTERM_VERSION" ]; then
+        SRV=(-L wezterm)
+    elif [ -n "${XTERM_VERSION:-}"  ]; then
         SID=3
-        SRV="-L xterm"
+        SRV=(-L xterm)
     fi
 fi
 
-CMD="tmux $SRV new-session -s $SID"
-
-tmux $SRV has-session -t $SID 2>/dev/null
-if [ $? -eq 0 ]; then
+CMD=(tmux "${SRV[@]}" new-session -s "$SID")
+if tmux "${SRV[@]}" has-session -t "$SID" 2>/dev/null; then
     exit 0
 fi
 
-if [ ! -z "$DISPLAY" ]; then
-    $CMD
-    exit 0
+if [ -n "${DISPLAY:-}"  ]; then
+    exec "${CMD[@]}"
 fi
 
-echo -ne "\e[?25l"  #hide cursor
-fbv -ciuker "/home/simone/.wallpaper/desktop-$(date +%d).jpg" << EOF
-q
-EOF
+wallpaper="/home/simone/.wallpaper/desktop-$(date +%d).jpg"
+if [ -f "$wallpaper"  ]; then
+    echo -ne "\e[?25l"  #hide cursor before drawing wallpaper
+    fbv -ciuker "$wallpaper" <<< "q" >/dev/null 2>&1 || true
+fi
 
 export FBTERM_BACKGROUND_IMAGE=1
-exec fbterm -- $CMD > /dev/null 2>&1
-
-exit 0
+exec fbterm -- "${CMD[@]}" >/dev/null 2>&1
