@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+import glob
+import os
+import sys
+
+targets = sys.argv[1:] or glob.glob("/opt/util/*")
+for path in targets:
+    if not os.path.isfile(path) or os.path.islink(path):
+        continue
+    with open(path, "rb") as f:
+        data = f.read()
+    cleaned = data.lstrip(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
+    if cleaned != data:
+        with open(path, "wb") as f:
+            f.write(cleaned)
+        print(f"Cleaned: {path}")
