@@ -1,112 +1,118 @@
-#! /bin/bash
+﻿#!/bin/bash
+set -euo pipefail
 
-if [ -z "$DISPLAY" ]; then
-    CMD="fimgs"
+if [[ -z "${DISPLAY:-}" ]]; then
+    CMD=(fimgs)
 else
-    CMD="zathura"
-    #CMD="zathura.sh"
+    CMD=(zathura)
 fi
 
-[[ -z "$DISPLAY" ]] && SID=0 || SID=1
-[[ -z "$TMUX" ]] && SID=12  #not in tmux session
-[[ $(tmux ls 2>/dev/null | grep -E "^13:.*attached")  ]] && SID=13
-[[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova"  ]] && SID="nova"
+SID=1
+[[ -z "${DISPLAY:-}" ]] && SID=0
+[[ -z "${TMUX:-}" ]] && SID=12  # not in tmux session
+tmux ls 2>/dev/null | grep -qE "^13:.*attached" && SID=13
+if [[ -n "${TMUX:-}" ]] && [[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova" ]]; then
+    SID="nova"
+fi
+
 WID=11
 WIN="pdfview"
+
+usage() {
+    echo "Usage: $(basename "$0") [-bB] <file ...>" >&2
+    exit 1
+}
 
 while getopts "bB" opt; do
     case $opt in
         b)
-            if [ -z "$DISPLAY" ]; then
-                CMD="jfbview --cache_size=5"
+            if [[ -z "${DISPLAY:-}" ]]; then
+                CMD=(jfbview --cache_size=5)
             else
-                CMD="mupdf"
+                CMD=(mupdf)
             fi
             ;;
         B)
-            if [ -z "$DISPLAY" ]; then
-                CMD="fbpdf"
+            if [[ -z "${DISPLAY:-}" ]]; then
+                CMD=(fbpdf)
             else
-                CMD="apvlv"  #slow
+                CMD=(apvlv)
             fi
             ;;
-        ?) echo 'Usage1: pdfopen [-bB] <file>'
-           exit 1;;
+        ?)
+            usage
+            ;;
     esac
 done
+shift $((OPTIND - 1))
 
-shift $((OPTIND -1))  #This tells getopts to move on to the next argument.
-
-if [ $# -eq 0  ]; then
-    echo "Usage2: pdfopen [-bB] <file>"
-    exit 1
-fi
+[ $# -eq 0 ] && usage
 
 maxsize=15000000
 FILES=()
 for file in "$@"; do
-    if [ ! -f "$file"  ]; then
-        echo "Skip: '$file' is not a file!"
+    if [[ ! -f "$file" ]]; then
+        echo "Skip: '$file' is not a file!" >&2
         continue
     fi
 
     size=$(stat -c %s -- "$file")
-    if [ "$size" -gt "$maxsize"  ]; then
-        echo "Skip '$file': size $size exceeds $maxsize!"
+    if [[ "$size" -gt "$maxsize" ]]; then
+        echo "Skip '$file': size $size exceeds $maxsize!" >&2
         continue
     fi
 
-    FILES+=("$file")
+    FILES+=("$(realpath -- "$file")")
 done
 
-if [ ${#FILES[@]} -eq 0  ]; then
-    echo "No valid files to open!"
+if [[ ${#FILES[@]} -eq 0 ]]; then
+    echo "Error: No valid files to open!" >&2
+    exit 1
 fi
 
 # 1. GUI Viewers (X11/Wayland)
-if [ -n "$DISPLAY"  ]; then
-    if [[ "$CMD" == "mupdf"  ]] || [[ "$CMD" == "apvlv"  ]]; then
-        # mupdf and apvlv take a single file per instance, so launch each in background
+if [[ -n "${DISPLAY:-}" ]]; then
+    if [[ "${CMD[0]}" == "mupdf" || "${CMD[0]}" == "apvlv" ]]; then
         for file in "${FILES[@]}"; do
-            $CMD "$file" > /dev/null 2>&1 &
+            "${CMD[@]}" "$file" >/dev/null 2>&1 &
+            disown
         done
     else
-        # zathura supports multiple files natively (or via tabbed)
-        $CMD "${FILES[@]}" > /dev/null 2>&1 &
+        "${CMD[@]}" "${FILES[@]}" >/dev/null 2>&1 &
+        disown
     fi
 
-    i3-msg workspace "misc" > /dev/null 2>&1
+    if command -v i3-msg >/dev/null 2>&1; then
+        i3-msg workspace "misc" >/dev/null 2>&1 || true
+    fi
     exit 0
 fi
 
-# 2. Framebuffer / Console Viewers (fimgs, jfbview, fbpdf)
-# Safely quote all file paths for tmux / subshell execution
-quoted_files=$(printf " %q" "${FILES[@]}")
-
+# 2. Pure TTY fallback when target tmux session does not exist
 if ! tmux has-session -t "$SID" 2>/dev/null; then
-    setterm -cursor off
-    if [[ "$CMD" == "fimgs"  ]]; then
-        eval "$CMD$quoted_files" 2>/dev/null
+    trap 'setterm -cursor on 2>/dev/null || true' EXIT
+    setterm -cursor off 2>/dev/null || true
+    if [[ "${CMD[0]}" == "fimgs" ]]; then
+        "${CMD[@]}" "${FILES[@]}" 2>/dev/null
     else
-        # jfbview and fbpdf handle one file at a time sequentially
         for file in "${FILES[@]}"; do
-            $CMD "$file" 2>/dev/null
+            "${CMD[@]}" "$file" 2>/dev/null
         done
     fi
     exit 0
 fi
 
-# Build the command string for tmux
-if [[ "$CMD" == "fimgs"  ]]; then
-    TMUX_CMD="setterm -cursor off; $CMD$quoted_files 2>/dev/null"
+# 3. Framebuffer viewers inside dedicated tmux window
+printf -v quoted_files '%q ' "${FILES[@]}"
+if [[ "${CMD[0]}" == "fimgs" ]]; then
+    TMUX_CMD="trap 'setterm -cursor on' EXIT; setterm -cursor off; ${CMD[*]} $quoted_files 2>/dev/null"
 else
-    TMUX_CMD="setterm -cursor off; for f in$quoted_files; do $CMD \"\$f\" 2>/dev/null; done"
+    TMUX_CMD="trap 'setterm -cursor on' EXIT; setterm -cursor off; for f in $quoted_files; do ${CMD[*]} \"\$f\" 2>/dev/null; done"
 fi
 
-if ! tmux select-window -t "$SID:$WIN" > /dev/null 2>&1; then
+if ! tmux select-window -t "$SID:$WIN" >/dev/null 2>&1; then
     tmux new-window -n "$WIN" -t "$SID:$WID" "$TMUX_CMD"
 else
-    # If the pdfview window already exists, open a new window or send command
     tmux new-window -n "$WIN" -t "$SID" "$TMUX_CMD"
 fi
 
