@@ -1,82 +1,93 @@
-#!/bin/bash
+﻿#!/bin/bash
+set -euo pipefail
 
 appid=1
-while getopts "12" opt; do
+custom_encoding=""
+force=0
+
+usage() {
+    echo "Usage: $(basename "$0") [-12f] [-e encoding] <txt_file ...>" >&2
+    exit 1
+}
+
+while getopts "12fe:" opt; do
     case $opt in
-        1)
-            appid=1 ;;
-        2)
-            appid=2 ;;
-        ?)
-            echo 'Usage: epub2txt [-12] <epub_file>'
-            exit 1;;
+        1) appid=1 ;;
+        2) appid=2 ;;
+        f) force=1 ;;
+        e) custom_encoding="$OPTARG" ;;
+        ?) usage ;;
     esac
 done
-shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
+shift $((OPTIND - 1))
 
-if [ ! -f "$1" ]; then
-    echo "<$1> is not a file!"
-    exit 2
+[ $# -eq 0 ] && usage
+
+if [[ "$appid" -eq 1 ]]; then
+    if ! command -v uchardet >/dev/null 2>&1; then
+        echo "Error: uchardet not found. Install with: sudo apt install uchardet" >&2
+        exit 3
+    fi
+    if ! command -v ebook-convert >/dev/null 2>&1; then
+        echo "Error: ebook-convert not found. Install with: sudo apt install calibre" >&2
+        exit 3
+    fi
 fi
 
-filename=$(basename -- "$1")
-fileext="${filename##*.}"
-filebase="${filename%.*}"
-#echo $filename
+failed=0
+for input in "$@"; do
+    if [[ ! -f "$input" ]]; then
+        echo "Error: '$input' is not a file!" >&2
+        failed=1
+        continue
+    fi
 
-shopt -s nocasematch
-if [[ "$fileext" != "txt" ]]; then
-    echo "<$1> is not an TXT file!"
-    exit 4
-fi
+    filepath=$(realpath -- "$input")
+    dirname=$(dirname -- "$filepath")
+    filename=$(basename -- "$filepath")
+    fileext="${filename##*.}"
+    filebase="${filename%.*}"
 
-filepath=$(realpath -- "$1")
-dirname=$(dirname -- "$filepath")
-#echo $dirname
-cd -- "$dirname"
+    if [[ "${fileext,,}" != "txt" ]]; then
+        echo "Error: '$input' is not a TXT file!" >&2
+        failed=1
+        continue
+    fi
 
-if [ $appid = "2" ]; then
-    /opt/util/bins/txt2epub -x --ignore-indent  "$filename"
-    exit 0
-fi
+    out_epub="$dirname/$filebase.epub"
+    if [[ -e "$out_epub" && "$force" -eq 0 ]]; then
+        echo "Skip: '$out_epub' already exists (use -f to overwrite)." >&2
+        failed=1
+        continue
+    fi
 
-#which uchardet > /dev/null
-#if [[ ! $? -eq 0 ]]; then
-if ! command -v uchardet > /dev/null 2>&1; then
-    echo "sudo apt install uchardet"
-    exit 3
-fi
+    if [[ "$appid" -eq 2 ]]; then
+        (
+            cd -- "$dirname"
+            /opt/util/bins/txt2epub -x --ignore-indent "$filename"
+        ) || { failed=1; continue; }
+        echo "Created: $out_epub"
+        continue
+    fi
 
-icode=$(uchardet "$1")
-#file -bi "$1"
-#chardet "$1"
-#echo "$icode"
+    if [[ -n "$custom_encoding" ]]; then
+        icode="$custom_encoding"
+    else
+        icode=$(uchardet "$filepath" 2>/dev/null || echo "UTF-8")
+        [[ -z "$icode" || "$icode" == "unknown" ]] && icode="UTF-8"
+    fi
 
-#icode=$(file -bi "$1")
-#icode="utf8"
-if [ ! -z "$2" ]; then
-    icode="$2"
-fi
-
-#sudo apt install calibre
-ebook-convert "$filename" "$filebase".epub \
+    ebook-convert "$filepath" "$out_epub" \
         --input-encoding="$icode" \
         --no-default-epub-cover \
         --flow-size=0 \
         --disable-format-scene-breaks \
         --dont-split-on-page-breaks \
         --enable-heuristics \
-        --page-breaks-before=/ --chapter=/  >/dev/null
+        --page-breaks-before=/ \
+        --chapter=/ >/dev/null
 
-#       --line-height=1 \
+    echo "Created: $out_epub (encoding: $icode)"
+done
 
-
-#~% FILE="example.tar.gz"
-#~% echo "${FILE%%.*}"
-#   example
-#~% echo "${FILE%.*}"
-#   example.tar
-#~% echo "${FILE#*.}"
-#   tar.gz
-#~% echo "${FILE##*.}"
-#   gz
+exit "$failed"
