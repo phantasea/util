@@ -1,131 +1,163 @@
-#!/bin/bash
+﻿#!/bin/bash
+set -euo pipefail
 
-OPTS="-"
+OPTS=()
+opt_b=0
+opt_B=0
+usage() {
+    echo "Usage: $(basename "$0") [-bB] <file_or_dir ...>" >&2
+    exit 1
+}
+
 while getopts "bB" opt; do
     case $opt in
-        b)
-            OPTS+="b" ;;
-        B)
-            OPTS+="B" ;;
-        ?)
-            echo 'Usage: fileopen [-bB] <file>'
-            exit 1;;
+        b) OPTS+=("-b"); opt_b=1 ;;
+        B) OPTS+=("-B"); opt_B=1 ;;
+        ?) usage ;;
     esac
 done
-shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
+shift $((OPTIND - 1))
 
-if [ $OPTS = "-" ]; then
-    OPTS=""
-fi
+[ $# -eq 0 ] && usage
 
-[ $# -eq 0 ] && exit 1
+aud_files=()
+vid_files=()
+img_files=()
+other_files=()
+failed=0
 
-file="$*"
-if [[ $file =~ '\' ]]; then
-    file=${file// /\\\ }
-    file=${file//(/\\\(}
-    file=${file//)/\\\)}
-fi
-
-#file is directory
-if [ -d "$file" ]; then
-    if [[ $OPTS =~ 'b' ]]; then
-        nautilus --no-desktop 2>/dev/null "$file" &
-    elif [[ $OPTS =~ 'B' ]]; then
-        firefox "$file" 2>/dev/null
+# 1. Classify arguments into media batches vs. single-open items
+for file in "$@"; do
+    if [ -d "$file" ]; then
+        other_files+=("$file")
+        continue
     fi
 
-    i3-msg workspace "misc" >/dev/null
-    exit 0
-fi
-
-#echo $file
-if [ ! -f "$file" ]; then
-    if [ ! -f "$1" ]; then
-        echo -e 'Usage1: fileopen [-bB] <file>\nfile='\"$file\"
-        exit 1
+    if [ ! -f "$file" ]; then
+        echo "Error: '$file' is not a valid file." >&2
+        failed=1
+        continue
     fi
 
-    file="$1"
-    if [[ $file =~ '\' ]]; then
-        file=${file// /\\\ }
-        file=${file//(/\\\(}
-        file=${file//)/\\\)}
-    fi
+    base=$(basename -- "$file")
+    ext=""
+    [[ "$base" == *.* && "$base" != .* ]] && ext="${base##*.}" && ext="${ext,,}"
+
+    case "$ext" in
+        mp3|wav|flac|ogg|m4a|w4a|wma|ape|rm)
+            aud_files+=("$file")
+            ;;
+        rmvb|rmb|swf|avi|mp4|wmv|3gp|ogv|mkv|mpg|vob|flv|vdat|webm)
+            vid_files+=("$file")
+            ;;
+        bmp|jpg|jpeg|png|xpm|ppm|webp)
+            img_files+=("$file")
+            ;;
+        *)
+            other_files+=("$file")
+            ;;
+    esac
+done
+
+# 2. Launch media batches together as playlists/galleries
+if [ ${#aud_files[@]} -gt 0 ]; then
+    audplay ${OPTS[@]+"${OPTS[@]}"} "${aud_files[@]}" || failed=1
 fi
 
-ext="${file##*.}"
-ext=$(echo ${ext} | tr '[:upper:]' '[:lower:]')
+if [ ${#vid_files[@]} -gt 0 ]; then
+    vidplay ${OPTS[@]+"${OPTS[@]}"} "${vid_files[@]}" || failed=1
+fi
 
-case "$ext" in
-    mp3|wav|flac|ogg|w4a|wma|ape|rm)
-        audplay $OPTS "$file" && exit 0
-        ;;
+if [ ${#img_files[@]} -gt 0 ]; then
+    imgopen ${OPTS[@]+"${OPTS[@]}"} "${img_files[@]}" || failed=1
+fi
 
-    rmvb|rmb|swf|avi|mp4|wmv|3gp|ogv|mkv|mpg|vob|flv|rmvb|rmb|vdat|webm)
-        vidplay $OPTS "$file" && exit 0
-        ;;
+# 3. Open remaining files/directories individually
+open_single() {
+    local file="$1"
 
-    bmp|jpg|jpeg|png|gif|xpm|ppm|webp)
-        imgopen $OPTS "$file" && exit 0
-        ;;
-
-    gif)
-        mpv "$file" && exit 0
-        pqiv -f "$file" && exit 0
-        vimiv -f "$file" && exit 0
-        ;;
-
-    svg)
-        vimiv -f "$file" && exit 0
-        ;;
-
-    htm|html|xhtml)
-        webopen $OPTS "$file" && exit 0
-        ;;
-
-    pdf|ps)
-        pdfopen $OPTS "$file" && exit 0
-        ;;
-
-    epub)
-        if [ -z $DISPLAY ]; then
-            epy "$file" && exit 0
+    if [ -d "$file" ]; then
+        if [ "$opt_b" -eq 1 ]; then
+            nautilus --no-desktop "$file" >/dev/null 2>&1 &
+            disown
+        elif [ "$opt_B" -eq 1 ]; then
+            firefox "$file" >/dev/null 2>&1 &
+            disown
         else
-            zathura "$file" 2>/dev/null && exit 0
-            ebook-viewer -f "$file" 2>/dev/null && exit 0
+            echo "Hint: Use -b (nautilus) or -B (firefox) to open directory '$file'." >&2
+            return 1
         fi
-        ;;
 
-    chm)
-        if [ ! -z $DISPLAY ]; then
-            kchmviewer "$file" 2>/dev/null && exit 0
+        if [ -n "${DISPLAY:-}" ] && command -v i3-msg >/dev/null 2>&1; then
+            i3-msg workspace "misc" >/dev/null 2>&1 || true
         fi
-        ;;
+        return 0
+    fi
 
-    djvu)
-        if [ -z $DISPLAY ]; then
-            fbpdf "$file" && exit 0
-            exiftool "$file" && exit 0
-        else
-            zathura "$file" 2>/dev/null && exit 0
-        fi
-        ;;
+    local base ext=""
+    base=$(basename -- "$file")
+    [[ "$base" == *.* && "$base" != .* ]] && ext="${base##*.}" && ext="${ext,,}"
 
-    tpp)
-        tpp "$file" && exit 0
-        ;;
+    case "$ext" in
+        gif)
+            command -v mpv >/dev/null 2>&1 && mpv "$file" && return 0
+            command -v pqiv >/dev/null 2>&1 && pqiv -f "$file" && return 0
+            command -v vimiv >/dev/null 2>&1 && vimiv -f "$file" && return 0
+            ;;
+        svg)
+            vimiv -f "$file" && return 0
+            ;;
+        htm|html|xhtml)
+            webopen ${OPTS[@]+"${OPTS[@]}"} "$file" && return 0
+            ;;
+        pdf|ps)
+            pdfopen ${OPTS[@]+"${OPTS[@]}"} "$file" && return 0
+            ;;
+        epub)
+            if command -v epubopen >/dev/null 2>&1; then
+                epubopen ${OPTS[@]+"${OPTS[@]}"} "$file" && return 0
+            elif [ -z "${DISPLAY:-}" ]; then
+                epy "$file" && return 0
+            else
+                command -v zathura >/dev/null 2>&1 && zathura "$file" >/dev/null 2>&1 && return 0
+                command -v ebook-viewer >/dev/null 2>&1 && ebook-viewer -f "$file" >/dev/null 2>&1 && return 0
+            fi
+            ;;
+        chm)
+            [ -n "${DISPLAY:-}" ] && kchmviewer "$file" >/dev/null 2>&1 && return 0
+            ;;
+        djvu)
+            if [ -z "${DISPLAY:-}" ]; then
+                command -v fbpdf >/dev/null 2>&1 && fbpdf "$file" && return 0
+                command -v exiftool >/dev/null 2>&1 && exiftool "$file" && return 0
+            else
+                zathura "$file" >/dev/null 2>&1 && return 0
+            fi
+            ;;
+        tpp)
+            tpp "$file" && return 0
+            ;;
+        url|js)
+            vimux "$file" && return 0
+            ;;
+    esac
 
-    url|js)
-        vimux "$file" && exit 0
-esac
+    local filemimetype
+    filemimetype="$(file --dereference --brief --mime-type -- "$file")"
+    case "$filemimetype" in
+        text/*|*/json|application/xml|inode/x-empty)
+            vimux ${OPTS[@]+"${OPTS[@]}"} "$file" && return 0
+            ;;
+    esac
 
-filemimetype="$(file --dereference --brief --mime-type -- "${file}")"
-case "${filemimetype}" in
-    text/*|*/json)
-        vimux $OPTS "$file" && exit 0
-        ;;
-esac
+    echo "Error: Open file ($file) failed! (mime: $filemimetype)" >&2
+    return 1
+}
 
-echo "Open file ($file) failed!"
-exit 1
+if [ ${#other_files[@]} -gt 0 ]; then
+    for file in "${other_files[@]}"; do
+        open_single "$file" || failed=1
+    done
+fi
+
+exit "$failed"
