@@ -1,49 +1,58 @@
-#! /bin/bash
+#!/bin/bash
+set -euo pipefail
 
-[[ -z "$DISPLAY" ]] && SID=0 || SID=1
-[[ -z "$TMUX" ]] && SID=12  #not in tmux session
-[[ $(tmux ls | egrep "^13:.*attached") ]] && SID=13
-[[ "$(tmux display-message -p -F '#{session_name}')" == "nova" ]] && SID="nova"
+SID=1
+[[ -z "${DISPLAY:-}" ]] && SID=0
+[[ -z "${TMUX:-}" ]] && SID=12  # not in tmux session
+tmux ls 2>/dev/null | grep -qE "^13:.*attached" && SID=13
+if [[ -n "${TMUX:-}" ]] && [[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova" ]]; then
+    SID="nova"
+fi
+
 WID=7
 WIN="vim"
 
-#[[ -z "$DISPLAY" ]] && prog="vim" || prog="nvim"
 prog="vim"
 exe="edit"
 diff=0
 ignore=0
+cmd=""
+search=""
+
+usage() {
+    echo "Usage: $(basename "$0") [-v] [-d] [-b] [-c cmd] [-s search] <file_or_dir ...>" >&2
+    exit 1
+}
 
 while getopts "vbc:ds:" opt; do
     case $opt in
-        v) 
-           #[[ -z "$DISPLAY" ]] && prog="view" || prog="nvim -R"
-           prog="view"
-           exe="view"
-           ;;
-        c) cmd="$OPTARG";;
-        b) ignore=1;;
-        d) 
-           diff=1
-           #[[ -z "$DISPLAY" ]] && prog="vimdiff" || prog="nvim -d"
-           prog="vimdiff"
-           WIN="diff"
-           WID=3
-           ;;
+        v)
+            prog="view"
+            exe="view"
+            ;;
+        c)
+            cmd="$OPTARG"
+            ;;
+        b)
+            ignore=1
+            ;;
+        d)
+            diff=1
+            prog="vimdiff"
+            WIN="diff"
+            WID=3
+            ;;
         s)
-           search="$OPTARG"
-           ;;
-
-        ?) echo 'Usage: vimux [-v]/[-d]/[-b]/[-c cmd]/[-s search] file/dir'
-           exit 1;;
+            search="$OPTARG"
+            ;;
+        ?)
+            usage
+            ;;
     esac
 done
+shift $((OPTIND - 1))
 
-shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
-
-if [ $# -eq 0  ]; then
-    echo 'Usage: vimux [-v]/[-d]/[-b]/[-c cmd]/[-s search] file/dir...'
-    exit 1
-fi
+[ $# -eq 0 ] && usage
 
 escape_vim_path() {
     local f="$1"
@@ -52,6 +61,7 @@ escape_vim_path() {
     f=${f//(/\\(}
     f=${f//)/\\)}
     f=${f//\'/\\\'}
+    f=${f//\"/\\\"}
     f=${f//\&/\\&}
     f=${f//\#/\\#}
     f=${f//\%/\\%}
@@ -63,16 +73,15 @@ RAW_FILES=()
 ESCAPED_FILES=()
 
 for arg in "$@"; do
-    if [ ! -f "$arg"  ] && [ ! -d "$arg"  ]; then
-        echo "$arg"
-        echo 'is neither a file nor directory'
+    if [[ ! -f "$arg" && ! -d "$arg" ]]; then
+        echo "Error: '$arg' is neither a file nor a directory!" >&2
         exit 1
     fi
 
-    if [ -f "$arg"  ]; then
+    if [[ -f "$arg" ]]; then
         size=$(stat -c %s -- "$arg")
-        if [ "$size" -gt "$maxsize"  ] && [ "$ignore" -eq 0  ]; then
-            echo "$0: file size $size is larger than $maxsize! ($arg)"
+        if [[ "$size" -gt "$maxsize" && "$ignore" -eq 0 ]]; then
+            echo "Error: $(basename "$0"): file size $size is larger than $maxsize! ($arg)" >&2
             exit 1
         fi
     fi
@@ -81,61 +90,60 @@ for arg in "$@"; do
     ESCAPED_FILES+=("$(escape_vim_path "$arg")")
 done
 
+# Build optional Vim startup flags for -c and -s
+VIM_INIT_ARGS=()
+if [[ -n "$cmd" ]]; then
+    VIM_INIT_ARGS+=("+$cmd")
+fi
+if [[ -n "$search" ]]; then
+    escaped_search="${search//\//\\/}"
+    VIM_INIT_ARGS+=("+/\\V${escaped_search}" "+normal! zz")
+fi
+
 # 1. No tmux session -> launch prog directly with all files
-tmux has-session -t "$SID" 2>/dev/null
-if [ $? -ne 0  ]; then
-    "$prog" "${RAW_FILES[@]}"
-    exit 0
+if ! tmux has-session -t "$SID" 2>/dev/null; then
+    exec "$prog" ${VIM_INIT_ARGS[@]+"${VIM_INIT_ARGS[@]}"} "${RAW_FILES[@]}"
 fi
 
 cwd=$(escape_vim_path "$PWD")
 
-# 2. Target tmux window doesn't exist yet -> create it and pass all files
-tmux select-window -t "$SID:$WIN" > /dev/null 2>&1
-if [ $? -ne 0  ]; then
-    printf -v SHELL_ARGS '%q ' "${RAW_FILES[@]}"
+# 2. Target tmux window doesn't exist yet -> create it and pass all files + startup commands
+if ! tmux select-window -t "$SID:$WIN" >/dev/null 2>&1; then
+    printf -v SHELL_ARGS '%q ' ${VIM_INIT_ARGS[@]+"${VIM_INIT_ARGS[@]}"} "${RAW_FILES[@]}"
     tmux new-window -n "$WIN" -t "$SID:$WID" "stty -ixon; $prog $SHELL_ARGS"
     tmux select-window -t "$SID:$WIN"
-
-    if [ -n "$search"  ]; then
-        tmux set-buffer "/\V$search"
-        tmux paste-buffer -t "$SID:$WID"
-        tmux send-keys -t "$SID:$WID" C-m
-        tmux send-keys -t "$SID:$WID" zz
-    fi
-
     exit 0
 fi
 
-# 3. Diff mode when diff window already exists -> launch vimdiff with all files
-if [ "$diff" -eq 1  ]; then
-    "$prog" "${RAW_FILES[@]}"
-    exit 0
+# 3. Diff mode when diff window already exists -> launch vimdiff directly
+if [[ "$diff" -eq 1 ]]; then
+    exec "$prog" ${VIM_INIT_ARGS[@]+"${VIM_INIT_ARGS[@]}"} "${RAW_FILES[@]}"
 fi
 
-# 4. Existing Vim tmux window -> cd once, then open each file into the buffer list
-tmux send-keys -t "$SID:$WID" escape
-tmux set-buffer ":cd $cwd"
-tmux paste-buffer -t "$SID:$WID"
-tmux send-keys -t "$SID:$WID" C-m
+# 4. Existing Vim tmux window -> return to Normal mode, cd once, and open all files
+tmux send-keys -t "$SID:$WIN" Escape
+tmux set-buffer -- ":cd $cwd"
+tmux paste-buffer -t "$SID:$WIN"
+tmux send-keys -t "$SID:$WIN" C-m
 
 for f in "${ESCAPED_FILES[@]}"; do
-    tmux set-buffer ":$exe $f"
-    tmux paste-buffer -t "$SID:$WID"
-    tmux send-keys -t "$SID:$WID" C-m
+    tmux set-buffer -- ":$exe $f"
+    tmux paste-buffer -t "$SID:$WIN"
+    tmux send-keys -t "$SID:$WIN" C-m
 done
 
-if [ -n "$cmd"  ]; then
-    tmux set-buffer ":$cmd"
-    tmux paste-buffer -t "$SID:$WID"
-    tmux send-keys -t "$SID:$WID" C-m
+if [[ -n "$cmd" ]]; then
+    tmux set-buffer -- ":$cmd"
+    tmux paste-buffer -t "$SID:$WIN"
+    tmux send-keys -t "$SID:$WIN" C-m
 fi
 
-if [ -n "$search"  ]; then
-    tmux set-buffer "/\V$search"
-    tmux paste-buffer -t "$SID:$WID"
-    tmux send-keys -t "$SID:$WID" C-m
-    tmux send-keys -t "$SID:$WID" zz
+if [[ -n "$search" ]]; then
+    escaped_search="${search//\//\\/}"
+    tmux set-buffer -- "/\\V$escaped_search"
+    tmux paste-buffer -t "$SID:$WIN"
+    tmux send-keys -t "$SID:$WIN" C-m
+    tmux send-keys -t "$SID:$WIN" zz
 fi
 
 exit 0
