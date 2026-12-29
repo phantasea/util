@@ -1,154 +1,160 @@
-#! /bin/bash
+﻿#!/bin/bash
+set -euo pipefail
 
-shopt -s nullglob
-shopt -s globstar
-shopt -s nocaseglob
+shopt -s nullglob globstar nocaseglob
 
-ALT="0"
-recursive="FALSE"
-slideshow="FALSE"
+ALT=0
+recursive=0
+slideshow=0
 
-[[ -z "$DISPLAY" ]] && SID=0 || SID=1
-[[ -z "$TMUX" ]] && SID=12  #not in tmux session
-[[ $(tmux ls | egrep "^13:.*attached") ]] && SID=13
-[[ "$(tmux display-message -p -F '#{session_name}')" == "nova" ]] && SID="nova"
+SID=1
+[[ -z "${DISPLAY:-}" ]] && SID=0
+[[ -z "${TMUX:-}" ]] && SID=12  # not in tmux session
+tmux ls 2>/dev/null | grep -qE "^13:.*attached" && SID=13
+if [[ -n "${TMUX:-}" ]] && [[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova" ]]; then
+    SID="nova"
+fi
+
 WID=11
 WIN="imgopen"
-CMD=""
-PROG=""
 
-#If an option should be followed by an argument, it should be followed by a ":".
-#The leading ":" suppresses error messages from getopts.
-#while getopts ":brsd:" opt; do
+usage() {
+    echo "Usage: $(basename "$0") [-bBrs] [-d dir] [file_or_dir ...]" >&2
+    exit 1
+}
+
 while getopts "bBrsd:" opt; do
     case $opt in
-        b) ALT="1";;
-        B) ALT="2";;
-        r) recursive="TRUE";;
-        s) slideshow="TRUE";;
-        d) 
-           if [ -d "$OPTARG" ]; then
-               cd "$OPTARG"
-           else
-               echo 'option -d must be followed by a directory!'
-               exit 1
-           fi
-           ;;
-        ?) echo 'Usage: imgopen [-b] [-r] [-s] [-d dir] <file>'
-           exit 1;;
+        b) ALT=1 ;;
+        B) ALT=2 ;;
+        r) recursive=1 ;;
+        s) slideshow=1 ;;
+        d)
+            if [[ -d "$OPTARG" ]]; then
+                cd -- "$OPTARG"
+            else
+                echo "Error: Option -d must be followed by a valid directory!" >&2
+                exit 1
+            fi
+            ;;
+        ?) usage ;;
     esac
 done
+shift $((OPTIND - 1))
 
-shift $((OPTIND -1))  #This tells getopts to move on to the next argument.
+# Select viewer command as an array
+if [[ -z "${DISPLAY:-}" ]]; then
+    PROG=(mpv --vo=drm --config-dir=/opt/conf/mpi)
+    if [[ "$ALT" -eq 1 ]]; then
+        PROG=(fbv)
+    elif [[ "$ALT" -eq 2 ]]; then
+        PROG=(jfbview)
+    fi
 
-file="$1"
-if [ ! -z "$file" -a ! -f "$file" ]; then
-    echo "$0:$file is not a file!"
+    if [[ "$slideshow" -eq 1 ]]; then
+        if [[ "${PROG[0]}" == "fim" ]]; then
+            PROG+=(-c "endless_slideshow")
+        elif [[ "$ALT" -eq 1 ]]; then
+            PROG+=(-s 10)
+        fi
+    fi
+else
+    PROG=(feh -F -S filename -M yudit/24)
+    if [[ "$ALT" -eq 1 ]]; then
+        PROG=(sxiv -f)
+    elif [[ "$ALT" -eq 2 ]]; then
+        PROG=(feh -F -S mtime -M yudit/24)
+    fi
+
+    if [[ "$slideshow" -eq 1 ]]; then
+        PROG=(feh -S filename -F -D 1)
+        if [[ "$ALT" -eq 1 ]]; then
+            PROG=(pqiv -fs)
+        elif [[ "$ALT" -eq 2 ]]; then
+            PROG=(pho -p -s1)
+        fi
+    fi
+fi
+
+collect_dir_images() {
+    local target_dir="$1"
+    local skip_abs="${2:-}"
+    local matches=()
+
+    if [[ "$recursive" -eq 0 ]]; then
+        matches=("$target_dir"/*.{jpg,jpeg,png,bmp,gif,ppm,xpm,webp})
+    else
+        matches=("$target_dir"/**/*.{jpg,jpeg,png,bmp,gif,ppm,xpm,webp})
+    fi
+
+    for img in "${matches[@]}"; do
+        [[ -f "$img" ]] || continue
+        local abs_img
+        abs_img=$(realpath -- "$img")
+        [[ -n "$skip_abs" && "$abs_img" == "$skip_abs" ]] && continue
+        GALLERY+=("$abs_img")
+    done
+}
+
+GALLERY=()
+
+if [[ $# -eq 0 ]]; then
+    # No file args -> browse current (or -d) directory
+    collect_dir_images "$(pwd)"
+elif [[ $# -eq 1 && -f "$1" ]]; then
+    # Single file -> start with this file, then queue sibling images from its directory
+    first_abs=$(realpath -- "$1")
+    GALLERY+=("$first_abs")
+    collect_dir_images "$(dirname -- "$first_abs")" "$first_abs"
+else
+    # Multiple files/dirs -> open exact selection as a batch gallery
+    for item in "$@"; do
+        if [[ -f "$item" ]]; then
+            GALLERY+=("$(realpath -- "$item")")
+        elif [[ -d "$item" ]]; then
+            collect_dir_images "$(realpath -- "$item")"
+        else
+            echo "Skip: '$item' is not a valid file or directory." >&2
+        fi
+    done
+fi
+
+if [[ ${#GALLERY[@]} -eq 0 ]]; then
+    echo "Error: No images found to open." >&2
     exit 1
 fi
 
-# console
-if [ -z "$DISPLAY" ]; then
-    #PROG="fim"
-    PROG="mpv --vo=drm --config-dir=/opt/conf/mpi"
-    if [ "$ALT" = "1" ]; then
-        PROG="fbv"
-    elif [ "$ALT" = "2" ]; then
-        PROG="jfbview"
+# X11 mode
+if [[ -n "${DISPLAY:-}" ]]; then
+    "${PROG[@]}" "${GALLERY[@]}" >/dev/null 2>&1 &
+    disown
+    if command -v i3-msg >/dev/null 2>&1; then
+        i3-msg workspace "misc" >/dev/null 2>&1 || true
     fi
-
-    if [ "$slideshow" = "TRUE" ]; then
-        if [ "$ALT" = "0" ]; then
-            if [[ $PROG =~ "fim" ]]; then
-                PROG+=" -c \"endless_slideshow\""
-            fi
-        elif [ "$ALT" = "1" ]; then
-            PROG+=" -s 10"
-        fi
-    fi
-# xwindow
-else
-    #PROG="feh -ZF"
-    PROG="feh -F -S filename -M yudit/24"
-    if [ "$ALT" = "1" ]; then
-        PROG="sxiv -f"
-        #PROG="sxiv -ft"
-    elif [ "$ALT" = "2" ]; then
-        PROG="feh -F -S mtime -M yudit/24"
-        #PROG="pqiv -f"
-        #PROG='pqiv -f --action="montage_mode_enter()" --thumbnail-size=128x128'
-        #PROG="pho -p"
-        #PROG='vimiv -f'
-        #PROG="imv -f"
-        #PROG="viu"  //works in Kitty
-    fi
-
-    if [ "$slideshow" = "TRUE" ]; then
-        #PROG="feh -S filename -ZF -D 1"
-        PROG="feh -S filename -F -D 1"
-        if [ "$ALT" = "1" ]; then
-            PROG="pqiv -fs"
-        elif [ "$ALT" = "2" ]; then
-            PROG="pho -p -s1"
-            #PROG="sxiv -fS 1"
-            #PROG="vimiv --slideshow"
-            #PROG="imv -f -t 1"
-        fi
-    fi
-fi
-
-if [ ! -z "$DISPLAY" ]; then
-    $PROG "$file" *.{jpg,jpeg,png,bmp,gif,ppm,xpm,webp} 2>/dev/null &
-    i3-msg workspace "misc" >/dev/null
     exit 0
 fi
 
-# jfbview can only input one file to view
-if [[ $PROG =~ "jfbview" ]]; then
-    setterm -cursor off; "$PROG" "$file"
+# jfbview only accepts one file at a time
+if [[ "${PROG[0]}" == "jfbview" ]]; then
+    trap 'setterm -cursor on 2>/dev/null || true' EXIT
+    setterm -cursor off 2>/dev/null || true
+    "${PROG[@]}" "${GALLERY[0]}"
     exit 0
 fi
 
-FILES="$file"
-if [ "$recursive" = "FALSE" ]; then
-    FILES+=" *.{jpg,jpeg,png,bmp,gif,ppm,xpm,webp}"
-else
-    FILES+=" {,**/}*.{jpg,jpeg,png,bmp,gif,ppm,xpm,webp}"
-fi
-#echo $FILES > ~/dddd
-
-CMD="$PROG $FILES" > /dev/null 2>&1
-
-tmux has-session -t $SID 2>/dev/null
-if [ $? -ne 0 ]; then
-    $PROG "$file" *.{jpg,jpeg,png,bmp,gif,ppm,xpm,webp} 2>/dev/null &
+# Pure TTY fallback when target tmux session does not exist
+if ! tmux has-session -t "$SID" 2>/dev/null; then
+    trap 'setterm -cursor on 2>/dev/null || true' EXIT
+    setterm -cursor off 2>/dev/null || true
+    "${PROG[@]}" "${GALLERY[@]}"
     exit 0
 fi
 
-tmux select-window -t $SID:$WIN > /dev/null 2>&1
-if [ $? -ne 0 ]; then
-    tmux new-window -n $WIN -t $SID:$WID "setterm -cursor off; $CMD 2>/dev/null"
-    #CURR_SID="$(tmux display-message -p -F '#{session_name}')"
-    #if [[ $CURR_SID == "nova" && $DISPLAY == "" ]]; then
-    #    tmux detach-client
-    #fi
+# Console viewer inside dedicated tmux window
+if ! tmux select-window -t "$SID:$WIN" >/dev/null 2>&1; then
+    printf -v ESCAPED_ARGS '%q ' "${GALLERY[@]}"
+    tmux new-window -n "$WIN" -t "$SID:$WID" \
+        "trap 'setterm -cursor on' EXIT; setterm -cursor off; ${PROG[*]} $ESCAPED_ARGS 2>/dev/null"
 fi
 
 exit 0
-
-## https://github.com/ranger/ranger/blob/master/examples/rifle_sxiv.sh
-## https://q2a.vifm.info/431/sxiv-scroll-through-all-images
-file=$(basename -- "$1")
-dir=$(dirname -- "$1")
-arr=()
-shift
-
-cd -- "$dir"
-
-for i in *; do
-    [[ -f "$i" ]] || continue
-    arr+=("$i")
-    [[ "$i" == "$file" ]] && n=${#arr[@]}
-done
-
-exec sxiv -n "$n" "$@" "${arr[@]}"
