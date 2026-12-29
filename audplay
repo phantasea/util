@@ -2,7 +2,11 @@
 set -euo pipefail
 
 use_tsp=1
-CMD=(mpg321 -q)
+if command -v mpv >/dev/null 2>&1; then
+    CMD=(mpv --no-video --really-quiet)
+else
+    CMD=(mpg321 -q)
+fi
 
 usage() {
     echo "Usage: $(basename "$0") [-bB] <file ...>" >&2
@@ -14,9 +18,9 @@ while getopts "bB" opt; do
         b)
             use_tsp=0
             if [ -z "${DISPLAY:-}" ]; then
-                CMD=(mplayer)
+                CMD=(mplayer -novideo)
             else
-                CMD=(mpv)
+                CMD=(mpv --force-window=yes)
             fi
             ;;
         B)
@@ -29,9 +33,10 @@ while getopts "bB" opt; do
             ;;
         ?)
             usage
+            ;;
     esac
 done
-shift $((OPTIND -1))
+shift $((OPTIND - 1))
 
 [ $# -eq 0 ] && usage
 
@@ -41,7 +46,7 @@ for file in "$@"; do
         echo "Skip: '$file' is not a regular file." >&2
         continue
     fi
-    FILES+=("$file")
+    FILES+=("$(realpath -- "$file")")
 done
 
 if [ ${#FILES[@]} -eq 0 ]; then
@@ -51,10 +56,10 @@ fi
 
 if [ "$use_tsp" -eq 1 ]; then
     for file in "${FILES[@]}"; do
-        tsp "${CMD[@]}" "$file" > /dev/null 2>&1
+        tsp "${CMD[@]}" "$file" >/dev/null 2>&1
     done
 else
-    "${CMD[@]}" "${FILES[@]}" > /dev/null 2>&1
+    "${CMD[@]}" "${FILES[@]}"
 fi
 
 exit 0
