@@ -1,96 +1,128 @@
-#! /bin/bash
+﻿#!/bin/bash
+set -euo pipefail
 
-#CMD="cd ~; TERM=jfbterm w3m -s"
-if [ -z "$DISPLAY" ]; then
-    CMD="cd ~/temp; w3m -s"
+if [[ -z "${DISPLAY:-}" ]]; then
+    CMD="mkdir -p ~/temp && cd ~/temp && w3m -s"
+    BROWSER="w3m"
 else
-    CMD="cd ~/temp; elinks"
+    CMD="mkdir -p ~/temp && cd ~/temp && elinks"
+    BROWSER="elinks"
 fi
 
-[[ -z "$DISPLAY" ]] && SID=0 || SID=1
-[[ -z "$TMUX" ]] && SID=12  #not in tmux session
-[[ $(tmux ls 2>/dev/null | grep -E "^13:.*attached") ]] && SID=13
-[[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova" ]] && SID="nova"
+SID=1
+[[ -z "${DISPLAY:-}" ]] && SID=0
+[[ -z "${TMUX:-}" ]] && SID=12  # not in tmux session
+tmux ls 2>/dev/null | grep -qE "^13:.*attached" && SID=13
+if [[ -n "${TMUX:-}" ]] && [[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova" ]]; then
+    SID="nova"
+fi
+
 WID=8
 WIN="webopen"
+
+usage() {
+    echo "Usage: $(basename "$0") [-bBx] [URI_or_file ...]" >&2
+    exit 1
+}
 
 bplan=0
 while getopts "bBx" opt; do
     case $opt in
         b)
-            if [ -z "$DISPLAY" ]; then
-                CMD="cd ~/temp; elinks"
+            if [[ -z "${DISPLAY:-}" ]]; then
+                CMD="mkdir -p ~/temp && cd ~/temp && elinks"
+                BROWSER="elinks"
             else
-                CMD="cd ~/temp; w3m -s"
+                CMD="mkdir -p ~/temp && cd ~/temp && w3m -s"
+                BROWSER="w3m"
             fi
             bplan=1
             ;;
         B)
-            if [ ! -z "$DISPLAY" ]; then
-                if [ $bplan -eq 0 ]; then
+            if [[ -n "${DISPLAY:-}" ]]; then
+                if [[ "$bplan" -eq 0 ]]; then
                     CMD="firefox"
+                    BROWSER="firefox"
                 else
-                    CMD='vimb'
+                    CMD="vimb"
+                    BROWSER="vimb"
                 fi
             fi
             ;;
         x)
-            if [ -z "$DISPLAY" ]; then
+            if [[ -z "${DISPLAY:-}" ]]; then
                 CMD="w3m -s"
+                BROWSER="w3m"
             else
                 CMD="elinks"
+                BROWSER="elinks"
             fi
             ;;
-        ?)  echo 'Usage: webopen [-bBx] URI'
-            exit 1;;
+        ?)
+            usage
+            ;;
     esac
 done
-shift $((OPTIND-1))
+shift $((OPTIND - 1))
 
-if [ $# -eq 0 ]; then
+if [[ $# -eq 0 ]]; then
     set -- "."
 fi
 
 # Resolve all arguments into an array of URIs
 URIS=()
 for arg in "$@"; do
-    if [ -e "$arg"  ]; then
-        abs_path=$(realpath -s "$arg")
-        URIS+=("file://${abs_path}")
+    if [[ -e "$arg" ]]; then
+        abs_path=$(realpath -- "$arg")
+        encoded_path="${abs_path//%/%25}"
+        encoded_path="${encoded_path// /%20}"
+        encoded_path="${encoded_path//#/%23}"
+        encoded_path="${encoded_path//\?/%3F}"
+        URIS+=("file://${encoded_path}")
     else
         uri="$arg"
-        if [[ ! "$uri" =~ ^https?://  ]] && [[ ! "$uri" =~ ^file://  ]]; then
+        if [[ ! "$uri" =~ ^https?:// && ! "$uri" =~ ^file:// ]]; then
             uri="http://${uri}"
         fi
         URIS+=("$uri")
     fi
 done
 
-if [[ $CMD =~ "firefox" ]] || [[ $CMD =~ "vimb" ]]; then
-    "$CMD" "${URIS[@]}" > /dev/null 2>&1 &
-    i3-msg workspace misc > /dev/null 2>&1
+# GUI browsers (firefox / vimb)
+if [[ "$BROWSER" == "firefox" || "$BROWSER" == "vimb" ]]; then
+    "$CMD" "${URIS[@]}" >/dev/null 2>&1 &
+    disown
+    if command -v i3-msg >/dev/null 2>&1; then
+        i3-msg workspace "misc" >/dev/null 2>&1 || true
+    fi
     exit 0
 fi
 
-tmux has-session -t $SID 2>/dev/null
-if [ $? -ne 0 ]; then
-    setterm -cursor on
-    eval "$CMD \"\$@\"" -- "${URIS[@]}"
+printf -v quoted_uris '%q ' "${URIS[@]}"
+
+# Fallback when target tmux session does not exist
+if ! tmux has-session -t "$SID" 2>/dev/null; then
+    setterm -cursor on 2>/dev/null || true
+    eval "$CMD $quoted_uris"
     exit 0
 fi
 
-tmux select-window -t $SID:$WIN > /dev/null 2>&1
-if [ $? -ne 0 ]; then
-    quoted_uris=$(printf " %q" "${URIS[@]}")
-    tmux new-window -n $WIN -t $SID:$WID "stty -ixon; $CMD${quoted_uris}"
+# Open dedicated tmux window if not already running
+if ! tmux select-window -t "$SID:$WIN" >/dev/null 2>&1; then
+    tmux new-window -n "$WIN" -t "$SID:$WID" "stty -ixon; $CMD $quoted_uris"
     exit 0
 fi
+
+# Detect active browser inside existing tmux window (elinks uses 't' for new tab, w3m uses 'T')
+pane_cmd=$(tmux display-message -p -t "$SID:$WIN" '#{pane_current_command}' 2>/dev/null || echo "$BROWSER")
+open_key="T"
+[[ "$pane_cmd" == "elinks" ]] && open_key="t"
 
 for uri in "${URIS[@]}"; do
-    tmux send-keys -t $SID:$WID O
+    tmux send-keys -t "$SID:$WIN" "$open_key"
     printf '%s' "$uri" | tmux load-buffer -
-    tmux paste-buffer -t $SID:$WID
-    tmux send-keys -t $SID:$WID C-m
+    tmux paste-buffer -t "$SID:$WIN"
+    tmux send-keys -t "$SID:$WIN" C-m
     sleep 0.2
 done
 
