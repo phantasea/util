@@ -1,88 +1,112 @@
-#!/bin/bash
+﻿#!/bin/bash
+set -euo pipefail
 
-[[ -z "$DISPLAY" ]] && SID=0 || SID=1
-[[ -z "$TMUX" ]] && SID=12  #not in tmux session
-[[ $(tmux ls | egrep "^13:.*attached") ]] && SID=13
-[[ "$(tmux display-message -p -F '#{session_name}')" == "nova" ]] && SID="nova"
+SID=1
+[[ -z "${DISPLAY:-}" ]] && SID=0
+[[ -z "${TMUX:-}" ]] && SID=12  # not in tmux session
+tmux ls 2>/dev/null | grep -qE "^13:.*attached" && SID=13
+if [[ -n "${TMUX:-}" ]] && [[ "$(tmux display-message -p -F '#{session_name}' 2>/dev/null)" == "nova" ]]; then
+    SID="nova"
+fi
+
 WID=5
 WIN="vidplay"
 
-[[ -z "$DISPLAY" ]] && CMD="mplayer" || CMD="mpv"
+[[ -z "${DISPLAY:-}" ]] && CMD=(mplayer) || CMD=(mpv)
+no_fs=0
+
+usage() {
+    echo "Usage: $(basename "$0") [-bBx] <file_or_url ...>" >&2
+    exit 1
+}
 
 while getopts "bBx" opt; do
     case $opt in
         B)
-            if [[ $CMD =~ "mplayer" ]]; then
-                CMD+=" -nofs -xy 768"
-            else
-                CMD+=" --no-fs"
-            fi
+            no_fs=1
             ;;
         b)
-            if [ -z "$DISPLAY" ]; then
-                CMD="mpv --vo=drm"
+            if [[ -z "${DISPLAY:-}" ]]; then
+                CMD=(mpv --vo=drm)
             else
-                CMD="mplayer -vo x11"
+                CMD=(mplayer -vo x11)
             fi
             ;;
         x)
-            if [ -z "$DISPLAY" ]; then
-                CMD="mpv --vo=drm"
+            if [[ -z "${DISPLAY:-}" ]]; then
+                CMD=(mpv --vo=drm)
             fi
             ;;
         ?)
-            echo 'Usage: vidplay [-bBx] <file>'
-            exit 1;;
+            usage
+            ;;
     esac
 done
+shift $((OPTIND - 1))
 
-shift $((OPTIND-1))  #This tells getopts to move on to the next argument.
-
-if [ $# -eq 0 ]; then
-    echo 'Usage1: vidmux [-bB] <file>'
-    exit 1
-fi
+[ $# -eq 0 ] && usage
 
 TARGETS=()
 for arg in "$@"; do
-    if [[ -f "$arg" || "$arg" =~ ^https?:// || "$arg" =~ \.m3u8?$  ]]; then
+    if [[ -f "$arg" ]]; then
+        TARGETS+=("$(realpath -- "$arg")")
+    elif [[ "$arg" =~ ^https?:// || "$arg" =~ \.m3u8?$ ]]; then
         TARGETS+=("$arg")
     else
-        echo "Usage2: vidmux [-bB] <file...> (invalid: $arg)"
+        echo "Error: Invalid video target '$arg'." >&2
         exit 1
     fi
 done
 
-# Single small file in console -> switch to mpv --vo=drm
-if [[ ${#TARGETS[@]} -eq 1 && -f "${TARGETS[0]}" && -z "$DISPLAY"  ]]; then
+# Single small local file in console -> switch to mpv --vo=drm
+if [[ ${#TARGETS[@]} -eq 1 && -f "${TARGETS[0]}" && -z "${DISPLAY:-}" ]]; then
     size=$(stat -c %s -- "${TARGETS[0]}")
-    if [[ $size -lt 10000000  ]]; then
-        CMD="mpv --vo=drm"
+    if [[ "$size" -lt 10000000 ]]; then
+        CMD=(mpv --vo=drm)
     fi
 fi
 
-# Only auto-queue *.mp4 in directory when opening a single file with mplayer
+# Apply -B (windowed / non-fullscreen) regardless of flag order
+if [[ "$no_fs" -eq 1 ]]; then
+    if [[ "${CMD[0]}" == "mplayer" ]]; then
+        CMD+=(-nofs -xy 768)
+    else
+        CMD+=(--no-fs)
+    fi
+fi
+
+# Auto-queue remaining *.mp4 in directory when opening a single local file with mplayer
 EXTRA_FILES=()
-if [[ ${#TARGETS[@]} -eq 1 && -f "${TARGETS[0]}" && $CMD =~ "mplayer"  ]]; then
+if [[ ${#TARGETS[@]} -eq 1 && -f "${TARGETS[0]}" && "${CMD[0]}" == "mplayer" ]]; then
     dir=$(dirname -- "${TARGETS[0]}")
-    cd -- "$dir" || exit 1
     shopt -s nullglob
-    EXTRA_FILES=(*.mp4)
+    for f in "$dir"/*.mp4; do
+        abs_f=$(realpath -- "$f")
+        [[ "$abs_f" != "${TARGETS[0]}" ]] && EXTRA_FILES+=("$abs_f")
+    done
     shopt -u nullglob
 fi
 
-# cannot switch between mpv and other window
-tmux has-session -t "$SID" 2>/dev/null
-if [[ $? -ne 0  ]] || [[ $CMD =~ "mpv"  ]] || [[ ! -z "$DISPLAY"  ]]; then
-    $CMD "${TARGETS[@]}" "${EXTRA_FILES[@]}" >/dev/null 2>&1 &
+PLAYLIST=("${TARGETS[@]}" ${EXTRA_FILES[@]+"${EXTRA_FILES[@]}"})
+
+# GUI mode, mpv, or missing tmux session -> launch directly
+if ! tmux has-session -t "$SID" 2>/dev/null || [[ "${CMD[0]}" == "mpv" ]] || [[ -n "${DISPLAY:-}" ]]; then
+    if [[ -n "${DISPLAY:-}" ]]; then
+        "${CMD[@]}" "${PLAYLIST[@]}" >/dev/null 2>&1 &
+        disown
+    else
+        trap 'setterm -cursor on 2>/dev/null || true' EXIT
+        setterm -cursor off 2>/dev/null || true
+        "${CMD[@]}" "${PLAYLIST[@]}"
+    fi
     exit 0
 fi
 
-# only mplayer in console goes here
-tmux select-window -t "$SID:$WIN" > /dev/null 2>&1
-if [ $? -ne 0  ]; then
-    printf -v ESCAPED_ARGS '%q ' "${TARGETS[@]}" "${EXTRA_FILES[@]}"
-    tmux new-window -n "$WIN" -t "$SID:$WID" "setterm -cursor off; $CMD $ESCAPED_ARGS"
+# Console mplayer inside dedicated tmux window
+if ! tmux select-window -t "$SID:$WIN" >/dev/null 2>&1; then
+    printf -v ESCAPED_ARGS '%q ' "${PLAYLIST[@]}"
+    tmux new-window -n "$WIN" -t "$SID:$WID" \
+        "trap 'setterm -cursor on' EXIT; setterm -cursor off; ${CMD[*]} $ESCAPED_ARGS"
 fi
 
 exit 0
