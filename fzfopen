@@ -1,53 +1,60 @@
 #!/bin/bash
 #this is for fzf ctrl-o persistent file opener
 #fzf --bind 'ctrl-o:execute(fzfopen -d: {})'
+set -euo pipefail
 
-OPTS="-"
+OPTS=()
 search=0
-while getopts "bBxsd:" opt; do
+delim=""
+
+usage() {
+    echo "Usage: $(basename "$0") [-bBs] [-d delim] <string>" >&2
+    exit 1
+}
+
+while getopts "bBsd:" opt; do
     case $opt in
-        s)
-            search=1
-            ;;
-        d) 
-            delim="$OPTARG"
-            ;;
-
-        b)
-            OPTS+="b" ;;
-        B)
-            OPTS+="B" ;;
-        x)
-            OPTS+="x" ;;
-
-        ?)  echo 'Usage: fzfopen -d<delim> <string>'
-            exit 1;;
+        s) search=1 ;;
+        d) delim="$OPTARG" ;;
+        b) OPTS+=("-b") ;;
+        B) OPTS+=("-B") ;;
+        ?) usage ;;
     esac
 done
+shift $((OPTIND -1))
 
-shift $((OPTIND -1))  #This tells getopts to move on to the next argument.
+[ $# -eq 0 ] && usage
 
-if [ $OPTS = "-" ]; then
-    OPTS=""
+raw="$*"
+file="$raw"
+keyword=""
+line_num=""
+
+if [[ -n "$delim" && "$raw" == *"$delim"* ]]; then
+    file="${raw%%"$delim"*}"
+    rest="${raw#*"$delim"}"
+    # Strip leading spaces/tabs
+    rest="${rest#"${rest%%[![:space:]]*}"}"
+
+    # Handle rg/grep "file:line:text" or "file:line" output when delimiter is ':'
+    if [[ "$delim" == ":" && "$rest" =~ ^([0-9]+)(:(.*))?$ ]]; then
+        line_num="${BASH_REMATCH[1]}"
+        keyword="${BASH_REMATCH[3]:-}"
+        keyword="${keyword#"${keyword%%[![:space:]]*}"}"
+    else
+        keyword="$rest"
+    fi
 fi
 
-[ -z "$*" ] && echo "fzfopen -d<delim> <string>" && exit 1
-
-file="$*"
-if [ ! -z "$delim" ]; then
-    file=$(echo "$*" | awk -F"$delim" '{print $1}')
-    keyword=$(echo "$*" | awk -F"$delim" '{print $2}' | sed -e 's/^[ \t]*//')
+if [[ "$search" -eq 0 ]]; then
+    exec fileopen ${OPTS[@]+"${OPTS[@]}"} "$file"
 fi
 
-#echo "$delim" " | " "$file" " | " "$keyword"
-if [ $search -eq 0 ]; then
-    fileopen $OPTS "$file"
-    exit 0
+if [[ -n "$line_num" || -n "$keyword" ]]; then
+    VIMUX_ARGS=()
+    [[ -n "$line_num" ]] && VIMUX_ARGS+=(-c "$line_num")
+    [[ -n "$keyword" ]] && VIMUX_ARGS+=(-s "$keyword")
+    exec vimux "${VIMUX_ARGS[@]}" "$file"
 fi
 
-if [ ! -z "$keyword" ]; then
-    vimux -s"$keyword" "$file" 
-    exit 0
-fi
-
-fileopen "$file"
+exec fileopen ${OPTS[@]+"${OPTS[@]}"} "$file"
