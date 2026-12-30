@@ -1,29 +1,35 @@
-#! /usr/bin/env bash
+#!/usr/bin/env bash
+set -euo pipefail
 
 SID=0
 WID=0
 
-if [ -z "$DISPLAY" ]; then
-    CMD='vifm --server-name vifm-tty'
-    WIN='vifm'
+if [[ -z "${DISPLAY:-}" ]]; then
+    CMD="vifm --server-name vifm-tty"
+    WIN="vifm"
 else
-    SID=$(tmux display-message -p '#S')
-    [[ -z $SID ]] && SID=1
-    CMD='vifmrun'
-    WIN='vifmrun'
+    SID=$(tmux display-message -p '#S' 2>/dev/null || true)
+    [[ -z "$SID" ]] && SID=1
+    CMD="vifmrun"
+    WIN="vifmrun"
 fi
 
 # not in tmux session
 if [[ ! "$TERM" =~ "screen" ]]; then
     SID=12
-    if [ -z "$DISPLAY" ]; then
+    if [[ -z "${DISPLAY:-}" ]]; then
         CMD='vifm'
     else
         CMD='ranger'
     fi
 fi
 
-[[ $(tmux ls | egrep "^13:.*attached") ]] && SID=13
+tmux ls 2>/dev/null | grep -qE "^13:.*attached" && SID=13
+
+usage() {
+    echo "Usage: $(basename "$0") [-bB] [dir]" >&2
+    exit 1
+}
 
 while getopts "bB" opt; do
     case $opt in
@@ -39,33 +45,46 @@ while getopts "bB" opt; do
             CMD='yazi ~/temp /opt/.porn 2>/dev/null'
             ;;
 
-        ?)  echo 'Usage: fmopen [-bB]'
-            exit 1;;
+        ?)  usage ;;
     esac
 done
-
 shift $((OPTIND-1))
 
-if [ $# -ne 0 ]; then
-    echo 'Usage1: fmopen [-bB]'
-    exit 1
+[[ $# -gt 1 ]] && usage
+
+target_dir=""
+if [[ $# -eq 1 ]]; then
+    if [[ ! -d "$1" ]]; then
+        echo "Error: '$1' is not a valid directory." >&2
+        exit 1
+    fi
+    target_dir=$(realpath -- "$1")
 fi
 
-if [ $SID -eq 2 ]; then
+if [[ "$SID" == "2" ]]; then
     WID=15
     WIN='yazi'
     CMD='yazi ~/temp /opt/.porn 2>/dev/null'
 fi
 
-tmux has-session -t $SID 2>/dev/null
-if [ $? -ne 0 ]; then
-    $CMD
+if [[ -n "$target_dir" ]]; then
+    printf -v quoted_dir '%q' "$target_dir"
+    if [[ "$CMD" == *"2>/dev/null" ]]; then
+        CMD="${CMD% 2>/dev/null} $quoted_dir 2>/dev/null"
+    else
+        CMD="$CMD $quoted_dir"
+    fi
+fi
+
+# Fallback when target tmux session does not exist
+if ! tmux has-session -t "$SID" 2>/dev/null; then
+    eval "$CMD"
     exit 0
 fi
 
-tmux select-window -t $SID:$WIN > /dev/null 2>&1
-if [ $? -ne 0 ]; then
-    tmux new-window -n $WIN -t $SID:$WID "stty -ixon; $CMD"
+# Select existing window or open dedicated tmux window
+if ! tmux select-window -t "$SID:$WIN" >/dev/null 2>&1; then
+    tmux new-window -n "$WIN" -t "$SID:$WID" "stty -ixon; $CMD"
 fi
 
 exit 0
