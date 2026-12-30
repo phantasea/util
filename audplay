@@ -3,7 +3,8 @@ set -euo pipefail
 
 use_tsp=1
 if command -v mpv >/dev/null 2>&1; then
-    CMD=(mpv --no-video --really-quiet)
+    #CMD=(mpv --no-video --really-quiet)
+    CMD=(mpv --really-quiet --force-window=yes)
 else
     CMD=(mpg321 -q)
 fi
